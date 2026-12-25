@@ -1,8 +1,8 @@
-// Draws Resources/AppIcon.icns from docs/logo/u-voice.svg. Run from the project's root: swift scripts/make-icon.swift <empty folder for the pictures> Resources/AppIcon.icns
+// Draws Resources/AppIcon.icns from Resources/u-voice.svg. Run from the project's root: swift scripts/make-icon.swift <empty folder for the pictures> Resources/AppIcon.icns
 import AppKit
 
 // The mark, at Apple's grid already: a tile of 824 in 1024.
-let mark = NSImage(contentsOf: URL(filePath: "docs/logo/u-voice.svg"))!
+let mark = NSImage(contentsOf: URL(filePath: "Resources/u-voice.svg"))!
 
 func draw(_ pixels: Int, _ picture: () -> Void) -> Data {
     let bitmap = NSBitmapImageRep(

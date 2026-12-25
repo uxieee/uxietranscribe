@@ -1,13 +1,4 @@
 .build/
 dist/
-bench-results/
-.superpowers/
 .swiftpm/
 .DS_Store
-docs/state.json
-docs/STATUS.md
-*.lock
-.state.*.tmp
-.STATUS.md.tmp
-.tests.*.lock
-.watchdog-pinged

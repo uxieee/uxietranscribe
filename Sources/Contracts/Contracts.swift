@@ -3,7 +3,7 @@ import Observation
 
 // MARK: Settings
 
-public enum ModelID: String, Codable, CaseIterable, Sendable { case ultra, phonon2, v3 }
+public enum ModelID: String, Codable, CaseIterable, Sendable { case ultra, phonon2, v3, v2, redux }
 public enum RecordingMode: String, Codable, Sendable { case toggle, hold }
 public enum PillPlacement: String, Codable, Sendable { case top, bottom }
 
@@ -110,7 +110,7 @@ public enum PasteOutcome: Equatable, Sendable {
     case replaced
 }
 
-// MARK: What the lanes provide to each other
+// MARK: What the modules provide to each other
 
 public protocol SpeechSession: Actor {
     func append(_ samples: [Float])

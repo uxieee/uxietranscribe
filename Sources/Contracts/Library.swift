@@ -186,7 +186,7 @@ public struct LiveMeeting: Equatable, Sendable {
 
 public enum MediaError: Error, Equatable { case missing, cannotOpen, noSound }
 
-// MARK: What the lanes provide to each other
+// MARK: What the modules provide to each other
 
 public protocol LongTranscribing: Sendable {
     func transcribe(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> LongText

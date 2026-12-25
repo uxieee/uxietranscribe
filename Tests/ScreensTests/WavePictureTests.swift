@@ -5,7 +5,7 @@ import Testing
 
 @testable import Screens
 
-/// Pictures of the pill and its wave before and after T19. Run with `UXIE_PICTURES=<folder>`.
+/// Pictures of the pill and its wave before and after its wave was redrawn. Run with `UXIE_PICTURES=<folder>`.
 @MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["UXIE_PICTURES"] != nil), .serialized, .keyWindow)
 struct WavePictureTests {
     let folder = URL(filePath: ProcessInfo.processInfo.environment["UXIE_PICTURES"] ?? "/")

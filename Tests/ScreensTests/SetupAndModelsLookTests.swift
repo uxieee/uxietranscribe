@@ -7,7 +7,7 @@ import Testing
 
 @testable import Screens
 
-/// T53, the points of QA's walk on Models and in setup, against `docs/mockup-9.html`.
+/// How Models and setup look, detail by detail.
 @MainActor @Suite(.timeLimit(.minutes(5))) struct SetupAndModelsLookTests {
     /// A setup that has got as far as the given step, drawn.
     private func setup(
@@ -41,7 +41,7 @@ import Testing
         return (Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
     }
 
-    /// 17: macOS set to always show scroll bars put a grey track in the empty box.
+    /// MacOS set to always show scroll bars put a grey track in the empty box.
     @Test func setupsBoxHasNoScrollTrack() async throws {
         try await setup(Self.ready) { drawn in
             try await drawn.read(until: "Try it")
@@ -52,7 +52,7 @@ import Testing
         }
     }
 
-    /// 18: no triangle anywhere in the app, and what went wrong stands in the middle like the rest.
+    /// No triangle anywhere in the app, and what went wrong stands in the middle like the rest.
     @Test func noTriangle() throws {
         let sources = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appending(path: "Sources/Screens")
@@ -77,7 +77,7 @@ import Testing
         }
     }
 
-    /// 23: the cross on the ink card is quiet, as in the rows, not a white button.
+    /// The cross on the ink card is quiet, as in the rows, not a white button.
     @Test func theCrossOnTheInkCardIsQuiet() async throws {
         let (settings, clean) = try PagesTests.settings()
         defer { clean() }
@@ -94,7 +94,7 @@ import Testing
         #expect(spot.0 < 80 && spot.2 < 100, "\(spot)")
     }
 
-    /// 25: the three buttons stand where the main window has them, also after macOS has laid the bar out again.
+    /// The three buttons stand where the main window has them, also after macOS has laid the bar out again.
     @Test func setupsWindowButtonsStandAsInTheMainWindow() async throws {
         try await SetupTests().withDefaults { defaults in
             let setup = SetupWindow(
@@ -115,7 +115,7 @@ import Testing
         }
     }
 
-    /// 25: four round dots, the one on show ink and the others light blue.
+    /// Four round dots, the one on show ink and the others light blue.
     @Test func fourRoundDots() async throws {
         try await setup({ mac in
             Self.ready(mac)
@@ -139,7 +139,7 @@ import Testing
         }
     }
 
-    /// 26: the mockup's icons: an arrow into a tray for a download, and a simple key.
+    /// The mockup's icons: an arrow into a tray for a download, and a simple key.
     @Test func theIconsAreTheMockups() {
         #expect(ModelsPage.downloadSymbol == "square.and.arrow.down")
         #expect(SetupView.symbol(.model) == ModelsPage.downloadSymbol)

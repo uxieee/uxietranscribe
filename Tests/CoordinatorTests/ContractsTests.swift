@@ -88,7 +88,7 @@ import Testing
         #expect(settings.model == .ultra)
     }
 
-    /// T32 check 4: `UXIE_SETTINGS=<json of the installed settings>`, writes what this build reads to `<that>.read`.
+    /// `UXIE_SETTINGS=<json of the installed settings>`, writes what this build reads to `<that>.read`.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["UXIE_SETTINGS"] != nil))
     func theInstalledSettingsAreRead() throws {
         let path = try #require(ProcessInfo.processInfo.environment["UXIE_SETTINGS"])

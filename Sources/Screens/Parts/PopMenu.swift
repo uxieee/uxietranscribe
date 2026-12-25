@@ -6,7 +6,7 @@ extension NSUserInterfaceItemIdentifier {
     static let destructive = NSUserInterfaceItemIdentifier("destructive")
 }
 
-/// Our own menu and list: white and rounded, `docs/mockup-9.html#meet:menu`. It takes an `NSMenu` for what is in
+/// Our own menu and list: white and rounded. It takes an `NSMenu` for what is in
 /// it: the titles, the images, what is off, the lines between, a tick where `state` is `.on`, and `.destructive` on
 /// what removes something. It is a window of its own, so no card cuts it off; it stays inside the window it was
 /// opened from, scrolls when there is more than fits, and closes with that window.

@@ -152,7 +152,7 @@ struct RecognisingLiveTests {
 
     @Test(.enabled(
         if: FileManager.default.fileExists(atPath: voicesFolder.path),
-        "needs LibriSpeech dev-clean and test-clean in .build/voices, deleted after T46"))
+        "needs LibriSpeech dev-clean and test-clean in .build/voices, delete them afterwards"))
     func strangersStayStrangers() async throws {
         let finder = SpeakerFinder(models: SpeakerModels(root: models))
         let dev = try await known("dev-clean", finder)

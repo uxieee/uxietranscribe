@@ -257,7 +257,7 @@ private func loudest(_ track: (samples: [Float], rate: Double), from: Double, to
         #expect(writer.gaps == 2)
     }
 
-    /// T33 check 2: two hours from two devices whose clocks run 100 parts in a million apart from the Mac's, one fast
+    /// Two hours from two devices whose clocks run 100 parts in a million apart from the Mac's, one fast
     /// and one slow. Takes minutes, so only with `UXIE_LONG=1`.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["UXIE_LONG"] != nil))
     func twoHoursWithClocksApart() async throws {

@@ -3,8 +3,8 @@
 #
 #   scripts/release.sh [--unsigned] [commit]     the commit is HEAD when none is named
 #
-# Only the files of that commit are built: those its docs/public-files.txt names. In the public repository,
-# which has no such list, that is every file of the commit.
+# Only the files of that commit are built. Where the project keeps a list of its public files, those it names;
+# in the public repository, which has no such list, that is every file of the commit.
 # Signing needs a self-signed code signing certificate named "uxietranscribe" in the keychain. Every release
 # signed with it keeps the permissions people gave the version before.
 #

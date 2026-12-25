@@ -5,7 +5,7 @@ import Testing
 
 @testable import Screens
 
-/// What can be clicked answers the pointer (T54). The pointer is not moved: the view is handed the events a
+/// What can be clicked answers the pointer. The pointer is not moved: the view is handed the events a
 /// move over it would give, in a window off the screen.
 /// One at a time: a view pointed at in one window stops being pointed at when another is.
 @MainActor @Suite(.serialized) struct HoverTests {

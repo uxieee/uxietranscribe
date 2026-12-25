@@ -3,7 +3,7 @@ import Foundation
 /// How the parts of a long dictation are made.
 public enum JoinMode: Sendable {
     /// Cut at a real pause every one to two minutes; inside a part FluidAudio splits and merges. Few cuts keep the
-    /// words right, and a part this long still fits in FluidAudio's memory of 32 windows (see docs/joins.md).
+    /// words right, and a part this long still fits in FluidAudio's memory of 32 windows.
     case pauses
     /// Almost everything by FluidAudio, with a cut only after 6 minutes. Slow at stop.
     case fluidAudio

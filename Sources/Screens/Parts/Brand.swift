@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The logo of `docs/logo/u-voice.svg`: a white u with a voice in it, on blue. Red while something records.
+/// The logo: a white u with a voice in it, on blue. Red while something records.
 struct Logo: View {
     var size: CGFloat
     var isRecording = false

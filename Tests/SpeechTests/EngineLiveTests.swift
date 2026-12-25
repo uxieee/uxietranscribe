@@ -282,3 +282,29 @@ private func plain(_ text: String) -> String {
         return Array(samples[first...last])
     }
 }
+
+/// Parakeet v2 and Redux, fetched, used and deleted the app's way, in a folder of their own:
+/// UXIE_NEW_MODELS=<folder>, and UXIE_NEW_MODEL_IDS=v2 or v2,redux for the ones to fetch.
+@Suite(.serialized, .timeLimit(.minutes(20)), .enabled(if: environment["UXIE_NEW_MODELS"] != nil))
+struct NewModelLiveTests {
+    static let chosen = (environment["UXIE_NEW_MODEL_IDS"] ?? "").split(separator: ",").compactMap {
+        ModelID(rawValue: String($0))
+    }
+
+    @Test(arguments: chosen)
+    func isDownloadedUsedAndDeleted(_ id: ModelID) async throws {
+        let root = URL(filePath: environment["UXIE_NEW_MODELS"]!)
+        let store = ModelStore(root: root, speeds: testSpeeds, fetch: ModelStore.fluidAudio)
+        try await store.download(id)
+        #expect(await store.status(id) == .ready)
+        print("\(id.rawValue) files: \(try FileManager.default.contentsOfDirectory(atPath: store.folder(id).path).sorted())")
+        let engine = Engine(store: store)
+        try await engine.load(id)
+        let sound = try await Voice.say("The quick brown fox jumps over the lazy dog")
+        let text = try await engine.transcribe(sound, reuse: nil)
+        #expect(plain(text) == "the quick brown fox jumps over the lazy dog")
+        try await store.delete(id, inUse: .ultra)
+        #expect(await store.status(id) == .absent)
+        #expect(!FileManager.default.fileExists(atPath: store.folder(id).path))
+    }
+}

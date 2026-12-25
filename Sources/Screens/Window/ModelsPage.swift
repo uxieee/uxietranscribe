@@ -32,11 +32,16 @@ enum ModelRow {
         }
     }
 
+    /// The published share of wrong words, where there is one that compares with the others'.
+    static func errors(_ info: ModelInfo) -> String {
+        info.cleanErrorPercent.map { "\($0.formatted(.number.precision(.fractionLength(2))))%" } ?? "Not given"
+    }
+
     /// The line under a model's name.
     static func detail(_ info: ModelInfo, speed: Double?) -> String {
-        let errors = info.cleanErrorPercent.formatted(.number.precision(.fractionLength(2)))
+        let errors = info.cleanErrorPercent == nil ? "" : " \(Self.errors(info)) errors,"
         let pace = speed == nil ? "Speed not tried yet" : "\(speedText(speed)) real time"
-        return "\(info.note) \(errors)% errors, \(info.downloadMB) MB. \(pace)."
+        return "\(info.note)\(errors) \(info.downloadMB) MB. \(pace)."
     }
 
     /// Times real time.
@@ -106,6 +111,9 @@ struct ModelsPage: View {
         return "They run on this Mac only. The one in use does \(jobs.dropLast().joined(separator: ", ")) and \(jobs[jobs.count - 1])."
     }
 
+    /// Under the list.
+    static let footnote = "Every model here writes English. Errors are published results. Speed is measured on this Mac."
+
     /// "137 of 360 MB".
     static func downloaded(_ part: Double, of total: Int) -> String { "\(Int((part * Double(total)).rounded())) of \(total) MB" }
 
@@ -139,7 +147,7 @@ struct ModelsPage: View {
             .padding(.horizontal, 28)
             .padding(.vertical, 4)
             .card()
-            Text("Errors are published results. Speed is measured on this Mac.")
+            Text(Self.footnote)
                 .font(.system(size: 13))
                 .foregroundStyle(Color.onSky)
                 .padding(EdgeInsets(top: 14, leading: 4, bottom: 0, trailing: 4))
@@ -170,7 +178,7 @@ struct ModelsPage: View {
                 Text(info.note).foregroundStyle(pale).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            fact("\(info.cleanErrorPercent.formatted(.number.precision(.fractionLength(2))))%", "errors")
+            fact(ModelRow.errors(info), "errors")
             fact("\(info.downloadMB) MB", "size")
             fact(speed == nil ? "Not tried" : ModelRow.speedText(speed), speed == nil ? "speed" : "real time")
             state(info, status, isChosen: isChosen, pale: pale)
@@ -178,7 +186,7 @@ struct ModelsPage: View {
         }
     }
 
-    /// Stops the getting ready. Quiet on the ink card too: the mockup has no white button there.
+    /// Stops the getting ready. Quiet on the ink card too: no white button there.
     @ViewBuilder private func cross(_ info: ModelInfo, pale: Color, onInk: Bool) -> some View {
         Group {
             if onInk {

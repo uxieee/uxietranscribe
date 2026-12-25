@@ -2,8 +2,8 @@
 import Foundation
 import PackageDescription
 
-// UXIE_LANE=mac|engine|storage|screens builds only that lane's modules, its tests and what they depend on,
-// so unfinished work in one lane can't stop another. Without it, everything is built.
+// UXIE_LANE=mac|engine|storage|screens builds one part only: its modules, their tests and what they depend on.
+// Without it, everything is built.
 // The app itself needs every module, so it is only in the full build.
 let fluidAudio: Target.Dependency = .product(name: "FluidAudio", package: "FluidAudio")
 
@@ -52,7 +52,7 @@ let package = Package(
     name: "uxietranscribe",
     platforms: [.macOS("27.0")],
     dependencies: [
-        // Listed for every lane, so Package.resolved never changes between lanes.
+        // Listed for every part, so Package.resolved is the same however it is built.
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8", traits: ["Diarizer"])
     ],
     targets: targets

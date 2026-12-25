@@ -129,7 +129,7 @@ import Testing
         #expect(SetupFlow.Step.allCases == [.microphone, .keyAccess, .model, .tryIt])
     }
 
-    /// An older version was left at its SpeakType step: allowed, downloaded, nothing tried.
+    /// An older version was left at a step there is no more: allowed, downloaded, nothing tried.
     @Test func anUnfinishedSetupGoesOn() async throws {
         try await withDefaults { defaults in
             defaults.set(true, forKey: "setup.keyArrived")

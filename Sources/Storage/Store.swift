@@ -107,30 +107,6 @@ public final class Store: DictationStore {
                 wordsTotal: totals[0].words, secondsTotal: totals[0].seconds, lastSevenDays: week)
         }
     }
-
-    /// Adds statistics without text. Entries already there are left alone. Returns how many were new.
-    func addStatistics(
-        _ entries: [(createdAtMs: Int64, words: Int64, seconds: Double)], source: String
-    ) throws -> Int {
-        try database.withLock { database in
-            try database.transaction {
-                var added = 0
-                for entry in entries {
-                    try database.run(
-                        """
-                        INSERT INTO dictations VALUES (?, ?, ?, ?, ?)
-                        ON CONFLICT(source, created_at_ms, words, seconds) DO NOTHING
-                        """,
-                        [
-                            .text(UUID().uuidString), .int(entry.createdAtMs), .int(entry.words),
-                            .double(entry.seconds), .text(source),
-                        ])
-                    added += database.changes
-                }
-                return added
-            }
-        }
-    }
 }
 
 extension Database {

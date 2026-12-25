@@ -50,7 +50,7 @@ struct TwoVoices: View {
     }
 }
 
-/// Both voices while a meeting records, `docs/mockup-9.html#meet:rec`: a row for each, the newest at the right.
+/// Both voices while a meeting records: a row for each, the newest at the right.
 struct LiveVoices: View {
     let me, them: [Float]
 

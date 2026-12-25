@@ -8,7 +8,7 @@ struct BarsMark: View {
             .accessibilityHidden(true)
     }
 
-    /// Drawn on 24 by 24, as in `docs/mockup-9.html`.
+    /// Drawn on 24 by 24.
     struct Lines: Shape {
         func path(in rect: CGRect) -> Path {
             var path = Path()

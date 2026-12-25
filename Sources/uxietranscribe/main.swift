@@ -40,8 +40,6 @@ if isMeetingCheck {
     Task { await SelfTest.run() }
 } else if let name = LaunchArgument.value(after: "--read-clipboard") {
     ClipboardReader.run(name)
-} else if arguments.contains("--import-totals") {
-    Task { ImportTotals.run() }
 } else {
     app.delegate = delegate
 }

@@ -6,11 +6,11 @@ import Screens
 import Vision
 import os
 
-/// `--self-test <kind> [--audio <folder>]`: the whole app with sound fed in instead of a microphone.
+/// `--self-test <kind>`: the whole app with sound fed in instead of a microphone.
 /// It uses a temporary history and settings, pastes with a real ⌘V, and puts the clipboard back as it was.
 /// Prints numbers and yes or NO, never text.
 @MainActor final class SelfTest {
-    enum Kind: String, CaseIterable { case speech, clipboard, secure, panel, busy, history, speed, pages, setup, handover, gate, files, fields, meeting, speakers }
+    enum Kind: String, CaseIterable { case speech, clipboard, secure, panel, busy, history, pages, setup, handover, gate, files, fields, meeting, speakers }
 
     static let phrase = "The quick brown fox jumps over the lazy dog while seven sailors sing by the harbour."
 
@@ -76,7 +76,7 @@ import os
         }
         let test = SelfTest()
         // Whatever goes wrong, no test keeps the screen for longer than this.
-        let limit: Duration = kind == .speed ? .seconds(7_200) : kind == .pages ? .seconds(150) : kind == .files ? .seconds(240) : kind == .fields ? .seconds(60) : .seconds(120)
+        let limit: Duration = kind == .pages ? .seconds(150) : kind == .files ? .seconds(240) : kind == .fields ? .seconds(60) : .seconds(120)
         let timer = Task {
             try? await Task.sleep(for: limit)
             if !Task.isCancelled { giveUp("FAILED: took longer than \(limit)", kind == .speech || kind == .pages ? nil : test.clipboard, test.folder) }
@@ -119,7 +119,6 @@ import os
         case .busy: await mainThreadStaysFree()
         case .history: await historyKeepsFive()
         case .fields: await whatStaysWhere()
-        case .speed: await speed()
         case .speech, .pages, .setup, .handover, .gate, .files, .meeting, .speakers: break
         }
         // The last paste may still be waiting to give the clipboard back.
@@ -531,7 +530,7 @@ import os
         return nil
     }
 
-    /// T52: what each of the three ways says about the app in front, and how long asking takes.
+    /// What each of the three ways says about the app in front, and how long asking takes.
     private static func probe(_ process: pid_t) async -> String {
         // Only ever a browser this check started, and only while it is in front.
         guard browsers.contains(where: { $0.processIdentifier == process }),
@@ -839,40 +838,6 @@ import os
         check("the next press opens it again", parts.setupIsOpen && !parts.model.isRecording)
         check("the app never took the focus", !NSApp.isActive)
         cleanUp(folder)
-    }
-
-    /// Speed numbers over old recordings that are only read, into memory.
-    /// Each row is saved in `--results <file>` as soon as it is measured, so a run that was stopped goes on where it left off.
-    private func speed() async {
-        guard let audio = LaunchArgument.value(after: "--audio"), let old = try? OldRecordings(folder: URL(filePath: audio)),
-            let results = LaunchArgument.value(after: "--results").flatMap({ try? SpeedResults(file: URL(filePath: $0)) })
-        else { return report("--audio and --results can be used", false) }
-        let only = LaunchArgument.value(after: "--only")
-        for (kind, count, seconds) in [("13", 100, 13.0), ("60", 30, 60), ("600", 5, 600)] where only == nil || only == kind {
-            for (n, sound) in old.sounds(count, near: seconds).enumerated() where !results.has(kind, n) {
-                text.string = ""
-                guard await front(text) else { return report("the test window is in front", false) }
-                let load = Self.load
-                parts.controller.handle(.start)
-                await recorder.feed(sound(), atRealSpeed: seconds > 15)
-                guard await front(text) else { return report("the test window is in front", false) }
-                let stopped = ContinuousClock.now
-                parts.controller.handle(.stop)
-                // Some old recordings hold no speech, so nothing may arrive. That is a row too.
-                let arrived = await wait(60, every: .milliseconds(1)) { !self.text.string.isEmpty }
-                let took = stopped.duration(to: .now) / .milliseconds(1)
-                results.add(kind, n, length: recorder.seconds, took: arrived ? took : nil, load: load)
-                // Lets the clipboard come back, as it would between two real dictations.
-                try? await Task.sleep(for: .milliseconds(900))
-            }
-            results.printSummary(kind)
-        }
-    }
-
-    private static var load: Double {
-        var load = [Double](repeating: 0, count: 3)
-        getloadavg(&load, 3)
-        return load[0]
     }
 
     // MARK: Helpers

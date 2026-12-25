@@ -144,7 +144,7 @@ struct PictureTests {
         }
     }
 
-    /// The two real floating pills where they put themselves on this Mac's screen, drawn from their own views.
+    /// The two real floating pills where they put themselves on the screen, drawn from their own views.
     /// Neither takes the keyboard.
     @Test(arguments: [PillPlacement.top, .bottom])
     func drawBothPills(placement: PillPlacement) async throws {
@@ -439,7 +439,7 @@ struct PanelPictureTests {
         model.levels = (0..<24).map { Float(abs(sin(Double($0) * 0.7))) }
         let dictation: [PillState] = [
             .ready, .waitingForSound, .recording, .loadingModel, .transcribing, .pasted(words: 24),
-            .message("Using MacBook Pro Microphone"), .message("Couldn't open the microphone."), .message("No speech heard"),
+            .message("Saved, not pasted"), .message("Couldn't open the microphone."), .message("No speech heard"),
             .message("Couldn't transcribe that. Please try again."),
             .message("Stopped after 5 quiet minutes. Saved to History."),
             .message("Nowhere to paste. Copied, so press ⌘V."), .message("Password field. Copied instead."),

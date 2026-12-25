@@ -34,7 +34,7 @@ public actor LiveSession: SpeechSession {
     private var isRehearsing = false
     private var rehearsedTo = 0
 
-    // Keeping the model in memory while he talks.
+    // Keeping the model in memory during a long dictation.
     private let wake: @Sendable () async -> Void
     private let pause: @Sendable () async throws -> Void
     private var nextWake = 0

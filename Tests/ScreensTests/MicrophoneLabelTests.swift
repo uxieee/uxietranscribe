@@ -5,7 +5,7 @@ import Testing
 
 @testable import Screens
 
-/// The microphone's name above the recorder pill (T61). Nothing here is put on the screen.
+/// The microphone's name above the recorder pill. Nothing here is put on the screen.
 /// With `UXIE_PICTURES=<folder>` the label and the pill are drawn, at the bottom and the top, on light and dark ground.
 @MainActor @Suite(.timeLimit(.minutes(5))) struct MicrophoneLabelTests {
     static let screen = CGRect(x: 0, y: 0, width: 1_440, height: 875)

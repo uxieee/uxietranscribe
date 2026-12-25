@@ -38,7 +38,7 @@ import Testing
             let id = UUID().uuidString
             try old.run("INSERT INTO dictations VALUES (?, 1766400000000, 7, 2.5, 'app')", [.text(id)])
             try old.run("INSERT INTO texts VALUES (?, 'Old made-up text')", [.text(id)])
-            try old.run("INSERT INTO dictations VALUES ('x', 1766300000000, 100, 60, 'speaktype')")
+            try old.run("INSERT INTO dictations VALUES ('x', 1766300000000, 100, 60, 'imported')")
         }
         let store = try Store(url: url, calendar: { .current })
         let report = try store.report(now: start)

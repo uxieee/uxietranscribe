@@ -58,7 +58,7 @@ public actor Engine {
     /// Reading a model blocks for up to minutes, so it runs outside the actor and the old model keeps answering.
     @concurrent private static func read(_ id: ModelID, from folder: URL) async throws -> AsrModels {
         switch id {
-        case .ultra, .v3:
+        case .ultra, .v3, .v2, .redux:
             try AsrModels.loadLocal(from: folder, version: id.version)
         case .phonon2:
             // Only this call loads its three window sizes, which make short clips faster. It has network code,

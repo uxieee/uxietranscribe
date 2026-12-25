@@ -11,12 +11,38 @@ import os
 /// One at a time, because FluidAudio's offline switch counts for the whole process.
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct ModelStoreTests {
-    @Test func catalogMatchesThePlan() {
-        #expect(ModelCatalog.all.map(\.id) == [.ultra, .phonon2, .v3])
-        #expect(ModelCatalog.all.map(\.downloadMB) == [630, 360, 480])
-        #expect(ModelCatalog.all.map(\.cleanErrorPercent) == [2.13, 2.47, 2.27])
-        // The mockup's words, T53 point 27.
-        #expect(ModelCatalog.all.map(\.note) == ["Most accurate", "Smallest download", "What Ultra was made from"])
+    @Test func theCatalogListsEveryModel() {
+        #expect(ModelCatalog.all.map(\.id) == [.ultra, .phonon2, .v3, .v2, .redux])
+        #expect(ModelCatalog.all.map(\.downloadMB) == [630, 360, 480, 460, 220])
+        // Published, and only where the figure is from the same table as the rest: v2's isn't.
+        #expect(ModelCatalog.all.map(\.cleanErrorPercent) == [2.13, 2.47, 2.27, nil, 2.71])
+        // Each note says why someone would choose the model.
+        #expect(
+            ModelCatalog.all.map(\.note) == [
+                "Best to start with", "Small, fewer mistakes than Redux", "What Ultra was made from",
+                "Made for English", "Smallest, but slower",
+            ])
+    }
+
+    /// The commits these two were measured at.
+    @Test func theNewModelsComeFromTheirOwnPinnedRepositories() {
+        #expect(ModelID.v2.repository == "FluidInference/parakeet-tdt-0.6b-v2-coreml")
+        #expect(ModelID.v2.commit == "ee09c569f73759e6d44c9bd16766f477b2b36d39")
+        #expect(ModelID.redux.repository == "FluidInference/parakeet-redux-coreml")
+        #expect(ModelID.redux.commit == "8c5ef97a29cd120dc76b354b3f22b7fec3b486f9")
+    }
+
+    @Test(arguments: [ModelID.v2, .redux])
+    func aNewModelIsDownloadedAndDeleted(_ id: ModelID) async throws {
+        try await withFolder { root in
+            let store = ModelStore(root: root) { id, folder, _ in try writeModel(id, at: folder) }
+            try await store.download(id)
+            #expect(await store.status(id) == .ready)
+            #expect(await ModelStore(root: root).status(id) == .ready)
+            try await store.delete(id, inUse: .ultra)
+            #expect(await store.status(id) == .absent)
+            #expect(!FileManager.default.fileExists(atPath: store.folder(id).path))
+        }
     }
 
     @Test func nothingDownloadedIsAbsent() async throws {
@@ -350,7 +376,8 @@ private func withFolder(_ body: (URL) async throws -> Void) async throws {
 /// The files FluidAudio looks for, with nothing useful in them.
 private func writeModel(_ id: ModelID, at folder: URL) throws {
     let encoder = id == .v3 ? ParakeetEncoderPrecision.int8.encoderFileName : "Encoder.mlmodelc"
-    for name in ["Preprocessor.mlmodelc", encoder, "Decoder.mlmodelc", "JointDecisionv3.mlmodelc"] {
+    let joint = id == .v2 ? "JointDecision.mlmodelc" : "JointDecisionv3.mlmodelc"
+    for name in ["Preprocessor.mlmodelc", encoder, "Decoder.mlmodelc", joint] {
         let bundle = folder.appendingPathComponent(name)
         let weights = bundle.appendingPathComponent("weights")
         try FileManager.default.createDirectory(at: weights, withIntermediateDirectories: true)

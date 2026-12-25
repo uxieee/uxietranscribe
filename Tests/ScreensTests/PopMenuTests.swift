@@ -3,7 +3,7 @@ import Testing
 
 @testable import Screens
 
-/// The white menu of `docs/mockup-9.html#meet:menu`. It never takes the keyboard from its window, nor do these tests.
+/// The white menu. It never takes the keyboard from its window, nor do these tests.
 @MainActor @Suite(.timeLimit(.minutes(5)), .serialized) struct PopMenuTests {
     /// What was chosen, in order.
     final class Chosen: NSObject {
@@ -318,7 +318,7 @@ import Testing
     }
 }
 
-/// For the orchestrator: `UXIE_PICTURES=<folder>`.
+/// Pictures of the menu. `UXIE_PICTURES=<folder>`.
 @MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["UXIE_PICTURES"] != nil), .serialized)
 struct PopMenuPictures {
     private var folder: URL { URL(filePath: ProcessInfo.processInfo.environment["UXIE_PICTURES"] ?? "/") }

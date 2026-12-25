@@ -7,7 +7,7 @@ enum MenuBarIcon {
         let image = NSImage(size: CGSize(width: 18, height: 18), flipped: true) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             let pixels = abs(context.ctm.a)
-            // The drawing of `docs/logo/u-voice.svg`: on 1024 by 1024, its square from 100 to 924.
+            // The app's logo, drawn on 1024 by 1024, its square from 100 to 924.
             context.scaleBy(x: rect.width / 824, y: rect.height / 824)
             context.translateBy(x: -100, y: -100)
 

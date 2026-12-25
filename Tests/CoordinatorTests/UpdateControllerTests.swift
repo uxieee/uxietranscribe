@@ -50,6 +50,10 @@ import Testing
 
     @Test func versionsAreComparedByNumber() {
         #expect(UpdateController.isNewer("1.10", than: "1.9"))
+        // 1.0 is told about 1.1, and 1.1 not about itself or what came before.
+        #expect(UpdateController.isNewer("1.1", than: "1.0"))
+        #expect(!UpdateController.isNewer("1.1", than: "1.1"))
+        #expect(!UpdateController.isNewer("1.0", than: "1.1"))
         #expect(!UpdateController.isNewer("1.9", than: "1.10"))
     }
 

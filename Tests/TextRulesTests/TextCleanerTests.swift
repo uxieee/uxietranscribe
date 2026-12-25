@@ -3,7 +3,7 @@ import Testing
 @testable import TextRules
 
 struct TextCleanerTests {
-    /// The table in the plan, row by row.
+    /// What the cleaner does with each, row by row.
     @Test(arguments: [
         ("Um, I think, uh, we should go.", "I think, we should go."),
         ("the the the the layout", "the layout"),

@@ -8,7 +8,7 @@ import Testing
 
 @testable import Screens
 
-/// The Open look of `docs/mockup-9.html`: what T42 names. A click in the app's real window gives it the keyboard,
+/// The app's look: its colours, sizes and motion. A click in the app's real window gives it the keyboard,
 /// so a test that clicks there takes its turn with `.keyWindow`, or it would close another test's open panel.
 @MainActor @Suite(.timeLimit(.minutes(5))) struct OpenLookTests {
     /// The app's window with made-up texts, far off the screen.

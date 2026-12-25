@@ -28,15 +28,13 @@ import TextRules
             data: folder, models: models ?? real.models, defaults: UserDefaults(suiteName: "com.xanderroque.uxietranscribe.check")!,
             isReal: false)
     }
-
-    static let speakType = URL.applicationSupportDirectory.appending(path: "com.2048labs.speaktype/stats.json")
 }
 
 /// The whole app, put together. The self-test uses the same parts with another recorder.
 @MainActor final class AppParts {
     /// The pages that have something behind them.
     static let pages: Set<Page> = [.home, .meetings, .files, .models, .settings]
-    /// Speakers are told apart (T49).
+    /// Speakers are told apart.
     static let tellsSpeakersApart = true
 
     let model = AppModel()

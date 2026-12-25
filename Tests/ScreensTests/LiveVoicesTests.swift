@@ -3,7 +3,7 @@ import Testing
 
 @testable import Screens
 
-/// The two voices while a meeting records, `docs/mockup-9.html#meet:rec`.
+/// The two voices while a meeting records.
 @MainActor @Suite(.timeLimit(.minutes(5))) struct LiveVoicesTests {
     @Test func fiftyEightBarsOverTheWholeRow() {
         let bars = LiveVoices.bars(Array(repeating: 1, count: 58), width: 364, height: 32)

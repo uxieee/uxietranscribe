@@ -489,8 +489,10 @@ import Testing
         drawn.window.makeKey()
         // Without this the panel would open in the middle of the screen.
         try #require(NSApp.keyWindow === drawn.window)
-        try await drawn.read()
-        try drawn.click("Save to file")
+        try await drawn.read(until: "Save")
+        // The header's buttons are read as one line, with "Save" right of its middle.
+        let line = try #require(drawn.lines.first { $0.text.contains("Save") }, "no Save: \(drawn.lines.map(\.text))")
+        try drawn.click(at: CGPoint(x: line.at.x + (line.text.contains("Copy") ? 20 : 0), y: line.at.y))
         await eventually { drawn.window.attachedSheet != nil }
         let panel = try #require(drawn.window.attachedSheet as? NSSavePanel)
         #expect(panel.nameFieldStringValue == "Website plan.txt")
@@ -873,7 +875,7 @@ import Testing
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
-        let meeting = Self.meeting("Meeting, 24 December at 10:04")
+        let meeting = Self.meeting("Meeting, 3 March at 10:04")
         let model = page([meeting], pasteboard: pasteboard)
         model.copy(meeting)
         let copied = try #require(pasteboard.string(forType: .string))
@@ -882,7 +884,7 @@ import Testing
         #expect(copied.contains("Them: Sounds good to me."))
         #expect(copied.contains(Transcript.clock(75)))
         // A name with a colon still makes a file name.
-        #expect(MeetingsModel.suggestedName(meeting) == "Meeting, 24 December at 10.04.txt")
+        #expect(MeetingsModel.suggestedName(meeting) == "Meeting, 3 March at 10.04.txt")
         #expect(MeetingsModel.suggestedName(Self.meeting("a/b")) == "a-b.txt")
         model.save(meeting, to: folder.appending(path: "out.txt"))
         #expect(try String(contentsOf: folder.appending(path: "out.txt"), encoding: .utf8) == copied)

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The colours of the Open look, `docs/mockup-9.html`. Light only. Red only means recording, stopping,
+/// The colours of the app's look. Light only. Red only means recording, stopping,
 /// deleting or an error.
 extension Color {
     static let page = hex(0xFFFFFF)

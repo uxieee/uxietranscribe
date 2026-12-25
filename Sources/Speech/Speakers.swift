@@ -12,7 +12,7 @@ public enum Speakers {
     private static let mostPrints = 5
     /// How far a voice may be from a person's print (1 minus the cosine), and how much farther the next person must
     /// be. Measured on 80 real public voices: with these, no stranger got a name in 6320 pairs, and 77 of 80 people
-    /// were recognised again (docs/evidence/T46).
+    /// were recognised again.
     private static let nearEnough: Float = 0.35
     private static let clearlyNearer: Float = 0.15
 
@@ -172,7 +172,7 @@ public enum Speakers {
     public enum VoiceMatch: Equatable, Sendable { case same, another, cantTell }
 
     /// Farther than this from every print is clearly someone else: no one of 80 real voices was farther from their
-    /// own print (the farthest was 0.71). Most strangers are: 19 in 20 were beyond 0.69 (docs/evidence/T46/numbers.txt).
+    /// own print (the farthest was 0.71). Most strangers are: 19 in 20 were beyond 0.69.
     private static let clearlyAnother: Float = 0.71
 
     /// `voice` comes from `voice(in:spans:)`, which gives nil under 10 s.

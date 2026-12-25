@@ -6,7 +6,7 @@ import Testing
 
 @testable import Screens
 
-/// T53, the points of QA's walk on Meetings and Files, against `docs/mockup-9.html`.
+/// How Meetings and Files look, detail by detail.
 @MainActor @Suite(.timeLimit(.minutes(5))) struct PagesLookTests {
     private func y(of words: String, in drawn: Drawn) async throws -> CGFloat {
         try await drawn.read(until: words)
@@ -29,7 +29,7 @@ import Testing
         abs(a.0 - (hex >> 16 & 0xFF)) <= by && abs(a.1 - (hex >> 8 & 0xFF)) <= by && abs(a.2 - (hex & 0xFF)) <= by
     }
 
-    /// 4: "Stop meeting" is as high as "Record meeting", so the list stays where it is.
+    /// "Stop meeting" is as high as "Record meeting", so the list stays where it is.
     @Test func theListStaysWhenARecordingStarts() async throws {
         let model = MeetingsPageTests().page([MeetingsPageTests.meeting("Made-up listed one")])
         let drawn = try await MeetingsPageTests().drawn(model)
@@ -41,7 +41,7 @@ import Testing
         #expect(abs(after - before) < 1, "\(before) \(after)")
     }
 
-    /// 5: nothing under the title moves when renaming starts.
+    /// Nothing under the title moves when renaming starts.
     @Test func nothingMovesWhenRenamingStarts() async throws {
         let meeting = MeetingsPageTests.meeting()
         let model = MeetingsPageTests().page([meeting])
@@ -54,7 +54,7 @@ import Testing
         #expect(abs(line2 - line) < 1 && abs(text2 - text) < 1, "\(line) \(line2), \(text) \(text2)")
     }
 
-    /// 10: the field is 330 wide, its words 12 inside, with the tick and the cross beside it.
+    /// The field is 330 wide, its words 12 inside, with the tick and the cross beside it.
     @Test func theRenameFieldIsNotTheWholeCard() async throws {
         let meeting = MeetingsPageTests.meeting()
         let model = MeetingsPageTests().page([meeting])
@@ -68,7 +68,7 @@ import Testing
         #expect(abs(field.frame.width - 306) <= 6, "\(field.frame)")
     }
 
-    /// 7: our white menu at the three dots, in the mockup's order, with icons, a line and Delete in red.
+    /// Our white menu at the three dots, in the mockup's order, with icons, a line and Delete in red.
     @Test func theThreeDotsOpenOurMenu() throws {
         let meeting = MeetingsPageTests.meeting()
         let model = MeetingsPageTests().page([meeting])
@@ -110,7 +110,7 @@ import Testing
         #expect(near(spot, 0xE9F1FD), "\(spot)")
     }
 
-    /// 12: the empty page's tile is white and the dashes blue.
+    /// The empty page's tile is white and the dashes blue.
     @Test func theEmptyFilesPage() async throws {
         let (model, _) = FilesPageTests().page([])
         let drawn = Drawn(
@@ -132,7 +132,7 @@ import Testing
         #expect(near(dash, 0x6F97CF, 14), "\(dash)")
     }
 
-    /// 13: while a file is dragged over, its name is said.
+    /// While a file is dragged over, its name is said.
     @Test func theDraggedFileIsNamed() async throws {
         var dragged = [URL(filePath: "/Made Up/made-up-walk.mp4")]
         let model = FilesModel(library: Library(), actions: FileActions(), dragged: { dragged })
@@ -160,7 +160,7 @@ import Testing
         #expect(FilesModel.files(on: pasteboard).map(\.lastPathComponent) == ["made-up.mp4"])
     }
 
-    /// 15: the mockup's words for a meeting with only one side.
+    /// The mockup's words for a meeting with only one side.
     @Test func onlyOneVoiceIsSaidInFull() async throws {
         let model = MeetingsPageTests().page([MeetingsPageTests.meeting(missing: [.them], stopped: .silence)])
         let drawn = try await MeetingsPageTests().drawn(model)

@@ -3,7 +3,7 @@ import Testing
 
 @testable import Screens
 
-/// T53 point 14: the icons are the ones `docs/mockup-9.html` draws.
+/// The icons are the ones the design draws.
 @Suite struct IconLookTests {
     /// Each of these is another picture than the mockup's: two sheets for two rounded squares, a sheet with a plus
     /// for a plain one, three sliders for two, outlined bars for filled ones.

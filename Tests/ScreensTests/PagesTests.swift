@@ -497,6 +497,20 @@ import Testing
         #expect(ModelRow.speedText(4.26) == "4.3x")
     }
 
+    @Test func aModelWithoutAPublishedFigureShowsNone() throws {
+        let v2 = try #require(ModelCatalog.all.first { $0.id == .v2 })
+        #expect(!ModelRow.detail(v2, speed: nil).contains("errors"))
+        #expect(ModelRow.detail(v2, speed: nil).contains("460 MB"))
+        let redux = try #require(ModelCatalog.all.first { $0.id == .redux })
+        #expect(ModelRow.detail(redux, speed: nil).contains("2.71% errors, 220 MB"))
+        #expect(ModelRow.errors(v2) == "Not given")
+        #expect(ModelRow.errors(redux) == "2.71%")
+    }
+
+    @Test func theModelsPageSaysWhatLanguageTheModelsWrite() {
+        #expect(ModelsPage.footnote.contains("writes English"))
+    }
+
     @Test func modelsPageFollowsTheRealStore() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "uxie-models-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -507,9 +521,9 @@ import Testing
         defer { clean() }
         let models = ModelsModel(store: store, settings: settings)
         let watching = Task { await models.watch() }
-        await eventually { models.statuses.count == 3 && models.speeds[.v3] != nil }
+        await eventually { models.statuses.count == ModelID.allCases.count && models.speeds[.v3] != nil }
         watching.cancel()
-        #expect(models.statuses == [.ultra: .absent, .phonon2: .absent, .v3: .absent])
+        #expect(models.statuses == [.ultra: .absent, .phonon2: .absent, .v3: .absent, .v2: .absent, .redux: .absent])
         #expect(models.speeds[.v3] == 100)
         #expect(models.speeds[.ultra] == nil)
         models.perform(.use, on: .v3)
@@ -732,7 +746,7 @@ import Testing
         #expect(asked > before)
 
         main.show(.models)
-        await eventually { main.models.statuses.count == 3 }
+        await eventually { main.models.statuses.count == ModelID.allCases.count }
         main.window.close()
         await modelStore.recordSpeed(.v3, audio: 10, took: 0.1)
         main.models.message = "Old message"

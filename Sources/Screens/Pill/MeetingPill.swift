@@ -20,6 +20,7 @@ struct MeetingPillView: View {
                     Text(MeetingText.time(live.elapsed)).monospacedDigit().lineLimit(1).fixedSize()
                     Voice(levels: live.me, bars: 22).foregroundStyle(.white)
                     Voice(levels: live.them, bars: 18).foregroundStyle(Self.theirs)
+                    if live.filming { filming }
                     Button("Stop") { actions.stop() }.buttonStyle(PillButtonStyle(stops: true)).fixedSize()
                 } else if let notice {
                     Text(notice.words).fixedSize(horizontal: false, vertical: true)
@@ -44,6 +45,18 @@ struct MeetingPillView: View {
         .onTapGesture { if !live.isRecording { actions.dismissNotice() } }
         .clickable(!live.isRecording)
         .fixedSize()
+    }
+
+    /// Said for as long as pictures of the screen are being kept.
+    private var filming: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "display")
+            Text("Filming screen")
+        }
+        .font(.system(size: 13))
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private func button(_ button: MeetingText.Button?) -> some View {

@@ -120,9 +120,14 @@ struct PanelSettings: View {
     @ViewBuilder private var screenNotice: some View {
         switch parts.screenAccess() {
         case .refused:
-            MessageLine(
-                text: "macOS is not allowing it yet.", icon: "macwindow",
-                action: ("Turn it on", { parts.openScreenSettings() }))
+            // A row like the switch's own, so the room below is the room above, with words and button on one line.
+            HStack(spacing: 10) {
+                Text(SettingsPage.screenRefused).font(.system(size: 13)).foregroundStyle(Color.sub).lineLimit(1)
+                Spacer(minLength: 0)
+                Button("Turn it on") { parts.openScreenSettings() }.buttonStyle(.appAction).fixedSize()
+                    .padding(.trailing, -10)
+            }
+            .frame(height: 38)
         case .needsRestart:
             MessageLine(text: "Quit and open uxietranscribe again to record the screen.", icon: "arrow.clockwise")
         case .unknown, .allowed:

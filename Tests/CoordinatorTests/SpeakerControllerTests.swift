@@ -106,6 +106,7 @@ private func speaker(at time: Double, in spans: [SpeakerSpan]) -> Int? {
         paragraphs: { words, spans in
             words.map { Paragraph(start: $0.start, speaker: speaker(at: $0.start, in: spans), text: $0.text) }
         },
+        timed: { words in words.map { Paragraph(start: $0.start, speaker: nil, text: $0.text) } },
         fileText: { $0.map(\.text).joined(separator: " ") },
         recognise: { voices, _ in
             recorded.recognised.append(voices)
@@ -168,7 +169,8 @@ private func speaker(at time: Double, in spans: [SpeakerSpan]) -> Int? {
         finder.state.withLock { $0.spans = Self.spans }
         transcriber.words.withLock { $0 = ["them.mov": Self.them, "talk.wav": Self.them] }
         files = FileQueue(
-            library: library, store: NoStore(), transcriber: transcriber, text: { $0.map(\.text).joined(separator: " ") })
+            library: library, store: NoStore(), transcriber: transcriber, text: { $0.map(\.text).joined(separator: " ") },
+            paragraphs: { words in words.map { Paragraph(start: $0.start, speaker: nil, text: $0.text) } })
         meetings = MeetingController(
             folder: data.appending(path: "Meetings"), library: library, store: NoStore(), recorder: SilentRecorder(),
             transcriber: transcriber, turns: { _, them, _ in them.map { Turn(side: .them, start: $0.start, text: $0.text) } },
@@ -444,6 +446,21 @@ private func speaker(at time: Double, in spans: [SpeakerSpan]) -> Int? {
         #expect(world.file.text == "one two three")
         #expect(world.file.paragraphs.map(\.speaker) == [1, 2, 1])
         #expect(world.file.spans == World.spans)
+    }
+
+    /// The new text has its own times, also when no speakers come of it.
+    @Test func replacingAFilesTextReplacesItsTimes() async throws {
+        let world = World()
+        world.settings.findSpeakers = false
+        try await world.addFile()
+        #expect(world.file.paragraphs.map(\.text) == ["one", "two", "three"])
+        world.settings.findSpeakers = true
+        world.transcriber.words.withLock { $0["talk.wav"] = [TimedWord(text: "other", start: 5, end: 6)] }
+        world.finder.state.withLock { $0.fails = true }
+        world.speakers.findSpeakersReplacing(world.file.id)
+        await world.speakers.settle()
+        #expect(world.file.text == "other")
+        #expect(world.file.paragraphs == [Paragraph(start: 5, speaker: nil, text: "other")])
     }
 
     @Test func findSpeakersKeepsTheOldWords() async throws {

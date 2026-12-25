@@ -2,7 +2,7 @@ import AppKit
 import Contracts
 
 /// `--stop-time <rounds>`: how long from stopping a dictation until its text is pasted, or saved where nothing can be
-/// pasted (a locked screen counts as a password field), with made-up speech of 4 and
+/// pasted (with the screen locked nothing is, and the time is up to saving it), with made-up speech of 4 and
 /// 13 seconds fed at real speed into a private clipboard. No window, no key, no microphone. Prints milliseconds only.
 ///
 /// It is on its own so the same file can be built into an older commit and the two compared.

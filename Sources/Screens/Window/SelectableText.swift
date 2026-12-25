@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// An open text: it can be selected, and a right click on its words offers Delete too. SwiftUI's own
@@ -6,6 +7,20 @@ import SwiftUI
 struct SelectableText: NSViewRepresentable {
     let text: String
     let onDelete: @MainActor () -> Void
+    /// A text shown in pieces: Select All in one takes them all.
+    var all: All?
+    var isAllSelected = false
+
+    /// Whether the pieces of the page are selected as one.
+    @MainActor @Observable final class Selection {
+        var isAll = false
+    }
+
+    struct All {
+        let selection: Selection
+        /// Puts the whole text on the clipboard.
+        let copy: @MainActor () -> Void
+    }
 
     func makeNSView(context: Context) -> MenuTextView {
         // The older layout engine, so the height can be asked of one that lays out exactly as the view does.
@@ -23,8 +38,16 @@ struct SelectableText: NSViewRepresentable {
 
     func updateNSView(_ view: MenuTextView, context: Context) {
         view.onDelete = onDelete
-        guard view.string != text else { return }
-        view.textStorage?.setAttributedString(Self.styled(text))
+        view.all = all
+        if view.string != text { view.textStorage?.setAttributedString(Self.styled(text)) }
+        let whole = NSRange(location: 0, length: view.textStorage?.length ?? 0)
+        if isAllSelected {
+            if view.selectedRange() != whole { view.setSelectedRange(whole) }
+            view.hasAll = true
+        } else if view.hasAll {
+            view.setSelectedRange(NSRange(location: 0, length: 0))
+            view.hasAll = false
+        }
     }
 
     /// Remembers the last height, so a page that redraws doesn't lay a long text out again.
@@ -77,6 +100,24 @@ struct SelectableText: NSViewRepresentable {
 
 final class MenuTextView: NSTextView {
     var onDelete: @MainActor () -> Void = {}
+    var all: SelectableText.All?
+    /// Its selection is the page's: it goes when that goes.
+    fileprivate var hasAll = false
+
+    override func selectAll(_ sender: Any?) {
+        super.selectAll(sender)
+        hasAll = all != nil
+        all?.selection.isAll = true
+    }
+
+    override func copy(_ sender: Any?) {
+        if let all, all.selection.isAll { all.copy() } else { super.copy(sender) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        all?.selection.isAll = false
+        super.mouseDown(with: event)
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()

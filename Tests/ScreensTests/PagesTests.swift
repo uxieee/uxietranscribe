@@ -627,15 +627,61 @@ import Testing
         let (with, doneToo) = try await settingsWindow(showsVideo: true)
         defer { doneToo() }
         #expect(with.shows("Record the screen in meetings"), "\(with.lines.map(\.text))")
+        #expect(with.shows("Films the screen your pointer is on"), "\(with.lines.map(\.text))")
+        #expect(with.shows("an hour"), "\(with.lines.map(\.text))")
         #expect(!with.shows("allowing"))
         #expect(!with.shows("again"))
+    }
+
+    /// The menu bar window's Settings, as tall as they are.
+    private func menuBarSettings(
+        access: ScreenAccess, opened: @escaping @MainActor () -> Void = {}
+    ) async throws -> (Drawn, () -> Void) {
+        let (settings, clean) = try Self.settings()
+        settings.value.recordScreen = true
+        let parts = PanelSettingsParts(
+            settings: settings, microphones: { [] }, recorder: ShortcutRecorder(onCapturing: { _ in }),
+            showsScreenSwitch: true, screenAccess: { access }, openScreenSettings: opened)
+        let view = PanelSettings(parts: parts, back: {}).padding(14)
+        let height = NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: PanelView.width, height: 2_000)).height
+        let drawn = Drawn(view, width: PanelView.width, height: height.rounded(.up))
+        try await drawn.read(until: "Record the screen")
+        return (drawn, { drawn.close(); clean() })
+    }
+
+    @Test func theMenuBarSettingsHaveOnlyTheSwitch() async throws {
+        let (drawn, done) = try await menuBarSettings(access: .allowed)
+        defer { done() }
+        #expect(drawn.shows("Record the screen in meetings"), "\(drawn.lines.map(\.text))")
+        #expect(!drawn.shows("Films"))
+        #expect(!drawn.shows("allowing"))
+    }
+
+    @Test func theMenuBarSaysOnOneLineThatMacOSRefuses() async throws {
+        var opened = 0
+        let (drawn, done) = try await menuBarSettings(access: .refused) { opened += 1 }
+        defer { done() }
+        let words = try #require(drawn.lines.first { $0.text.contains("allowing it yet") }, "\(drawn.lines.map(\.text))")
+        let button = try #require(drawn.lines.first { $0.text.contains("Turn it on") }, "\(drawn.lines.map(\.text))")
+        #expect(abs(words.at.y - button.at.y) < 4, "on one line")
+        try drawn.click("Turn it on")
+        await eventually { opened == 1 }
+        #expect(opened == 1)
+    }
+
+    /// The window's line, to the letter.
+    @Test func theLineUnderTheScreenSwitchSays() {
+        #expect(
+            SettingsPage.screenNote.replacingOccurrences(of: "\u{a0}", with: " ")
+                == "Films the screen your pointer is on when the meeting starts, with everything on it. "
+                + "Ask the others first. Up to 1 GB an hour.")
     }
 
     @Test func aRefusedPermissionIsExplained() async throws {
         var opened = 0
         let (drawn, done) = try await settingsWindow(showsVideo: true, access: .refused) { opened += 1 }
         defer { done() }
-        #expect(drawn.shows("macOS is not allowing it yet"), "\(drawn.lines.map(\.text))")
+        #expect(drawn.shows("allowing it yet"), "\(drawn.lines.map(\.text))")
         try drawn.click("Turn it on")
         await eventually { opened == 1 }
         #expect(opened == 1)

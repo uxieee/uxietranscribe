@@ -326,8 +326,8 @@ import os
                 model.problem = .keyAccess
                 deliver(
                     .message("Can't paste. Text is on the clipboard."), once: save(dictation), unsaved: Self.copiedNotSaved)
-            case .secureField:
-                deliver(.message("Password field. Copied instead."), once: save(dictation), unsaved: Self.copiedNotSaved)
+            case .locked:
+                deliver(.message("Not pasted. Saved to History."), once: save(dictation), unsaved: Self.copiedNotSaved)
             }
         }
     }

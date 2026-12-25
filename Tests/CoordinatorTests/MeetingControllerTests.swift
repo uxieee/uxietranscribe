@@ -123,9 +123,43 @@ private final class FakeStore: LibraryStore {
     func deleteMeeting(_ id: UUID) throws { _ = saved.withLock { $0.removeValue(forKey: id) } }
 }
 
+/// Writes a small stand-in for the film.
+@MainActor private final class FakeFilm: ScreenRecording {
+    var onFailed: (() -> Void)?
+    var startError: (any Error)?
+    /// While true, `start` doesn't return: no picture yet.
+    var isStarting = false
+    /// While true, `stop` doesn't return, as while the file is being closed.
+    var isClosing = false
+    private(set) var url: URL?
+    private(set) var holds: [Bool] = []
+    private(set) var stops = 0
+    private(set) var isRunning = false
+
+    func start(to url: URL) async throws {
+        self.url = url
+        while isStarting && stops == 0 { try? await Task.sleep(for: .milliseconds(2)) }
+        if let startError { throw startError }
+        if stops > 0 { throw CancellationError() }
+        try Data("film".utf8).write(to: url)
+        isRunning = true
+    }
+    func hold(_ on: Bool) { holds.append(on) }
+    func grow(to bytes: Int) {
+        if let url { try? Data(count: bytes).write(to: url) }
+    }
+    func stop() async {
+        stops += 1
+        isRunning = false
+        while isClosing { try? await Task.sleep(for: .milliseconds(2)) }
+    }
+}
+
 /// What the app tells the controller about the Mac.
 @MainActor private final class Mac {
     var free: Int64 = 100_000_000_000
+    /// Instead of `free`, where what is left depends on what has been written.
+    var freeNow: (() -> Int64)?
     var canHear = true
     var checks = 0
     var microphone = MicrophoneAccess.allowed
@@ -152,6 +186,12 @@ private final class FakeStore: LibraryStore {
         var queued: [@MainActor () async -> Void] = []
         var made: [(me: [String], them: [String], leftOut: [LeftOut])] = []
         private(set) lazy var meetings = makeController()
+        /// The switch in Settings.
+        var screenOn = false
+        /// One for every meeting that asked for a film.
+        var films: [FakeFilm] = []
+        /// Sets up the next one.
+        var nextFilm: (FakeFilm) -> Void = { _ in }
         /// The app keeps its controller, so the tests keep theirs.
         private var restarted: [MeetingController] = []
         /// What the app does at its next start.
@@ -178,7 +218,7 @@ private final class FakeStore: LibraryStore {
                 },
                 clock: clock,
                 mac: MeetingController.MacFacts(
-                    freeSpace: { [mac] in mac.free },
+                    freeSpace: { [mac] in mac.freeNow?() ?? mac.free },
                     canHear: { [mac] in
                         mac.checks += 1
                         while mac.isCheckingSound { try? await Task.sleep(for: .milliseconds(2)) }
@@ -192,8 +232,24 @@ private final class FakeStore: LibraryStore {
                         return mac.allowsWhenAsked
                     },
                     keepAwake: { [mac] in mac.awake.append($0) }),
-                microphoneUID: { "usb" })
+                microphoneUID: { "usb" },
+                screen: MeetingController.Screen(
+                    isOn: { [weak self] in self?.screenOn == true },
+                    make: { [weak self] in
+                        let film = FakeFilm()
+                        self?.nextFilm(film)
+                        self?.films.append(film)
+                        return film
+                    }))
         }
+
+        /// Starts a meeting with the switch on and waits until its film runs.
+        func startFilmed() async {
+            screenOn = true
+            await meetings.start()
+            await until("filming") { library.live?.filming == true }
+        }
+        var film: FakeFilm { films[films.count - 1] }
 
         func cleanUp() { try? FileManager.default.removeItem(at: folder) }
 
@@ -1098,5 +1154,309 @@ private extension Meeting {
             id: UUID(), name: name, startedAt: Date(timeIntervalSinceReferenceDate: 1), seconds: 3, hasVideo: true,
             missing: [.them], stopReason: .user, state: .done, turns: [Turn(side: .me, start: 1, text: "Hi")],
             peaksMe: [0.1], peaksThem: [0.2], leftOut: [LeftOut(start: 1, end: 2)], triedByItself: true)
+    }
+}
+
+extension MeetingControllerTests {
+    // MARK: The screen
+
+    @Test func offNeverTouchesTheScreen() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.meetings.start()
+        w.meetings.dictating(true)
+        w.meetings.dictating(false)
+        await w.settle()
+        #expect(w.library.live?.filming == false)
+        await w.meetings.stop(.user)
+        await w.done()
+        #expect(w.films.isEmpty)
+        #expect(w.only?.hasVideo == false)
+    }
+
+    @Test func aFilmedMeetingKeepsItsFilmInItsFolder() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        let id = try #require(w.only?.id)
+        #expect(w.film.url == w.folder.appending(path: "\(id.uuidString)/screen.mov"))
+        #expect(w.film.holds.isEmpty)
+        #expect(w.onDisk(id)?.hasVideo == true)
+        await w.meetings.stop(.user)
+        await w.done()
+        #expect(w.film.stops == 1)
+        #expect(w.only?.hasVideo == true)
+        #expect(w.files(id) == ["me.mov", "them.mov", "screen.mov", "meeting.json"])
+    }
+
+    @Test func aRefusedScreenKeepsTheSoundAndSaysSo() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        w.screenOn = true
+        w.nextFilm = { $0.startError = ScreenRefused() }
+        await w.meetings.start()
+        await w.until("said") { w.library.live?.notice == .noPicture(refused: true) }
+        #expect(w.meetings.isRecording && w.recorder.isRecording)
+        #expect(w.library.live?.filming == false)
+        await w.meetings.stop(.user)
+        await w.done()
+        #expect(w.only?.hasVideo == false)
+        #expect(w.only?.seconds == 60)
+    }
+
+    @Test func aFailedVideoKeepsTheSound() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        w.screenOn = true
+        w.nextFilm = { $0.startError = CocoaError(.fileWriteUnknown) }
+        await w.meetings.start()
+        await w.until("said") { w.library.live?.notice == .noPicture(refused: false) }
+        #expect(w.recorder.isRecording && w.recorder.stops == 0)
+        await w.meetings.stop(.user)
+    }
+
+    /// The film ends by itself, as when its display is unplugged.
+    @Test func anUnpluggedDisplayKeepsTheSound() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        w.film.onFailed?()
+        await w.until("closed") { w.film.stops == 1 }
+        #expect(w.library.live?.filming == false)
+        #expect(w.library.live?.notice == .noPicture(refused: false))
+        #expect(w.recorder.isRecording && w.recorder.stops == 0)
+        // Nothing else is filmed in its place.
+        #expect(w.films.count == 1)
+        await w.meetings.stop(.user)
+        await w.done()
+        #expect(w.only?.hasVideo == true)
+    }
+
+    @Test func filmingShowsOnlyOncePicturesArrive() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        w.screenOn = true
+        w.nextFilm = { $0.isStarting = true }
+        await w.meetings.start()
+        await w.settle()
+        #expect(w.library.live?.filming == false)
+        #expect(w.only?.hasVideo == false)
+        w.film.isStarting = false
+        await w.until("filming") { w.library.live?.filming == true }
+        await w.meetings.stop(.user)
+    }
+
+    @Test(arguments: [StopReason.user, .sleep, .quit, .diskFull, .silence, .writeFailed])
+    func theFilmEndsWithEveryEndOfAMeeting(reason: StopReason) async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        switch reason {
+        case .quit: _ = w.meetings.saveBeforeQuitting {}
+        case .diskFull:
+            w.mac.free = 1
+            await w.pass(1)
+        case .silence: await w.pass(901, me: -60, them: -60)
+        case .writeFailed:
+            w.recorder.onWriteFailed?(.me)
+            w.recorder.onWriteFailed?(.them)
+        default: await w.meetings.stop(reason)
+        }
+        await w.until("ended") { w.only?.stopReason == reason && w.film.stops >= 1 }
+        #expect(!w.film.isRunning)
+    }
+
+    @Test func stoppedWhileTheFilmStartsNoneRunsOn() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        w.screenOn = true
+        w.nextFilm = { $0.isStarting = true }
+        await w.meetings.start()
+        await w.until("asked") { w.films.first?.url != nil }
+        await w.meetings.stop(.user)
+        await w.settle()
+        #expect(!w.film.isRunning && w.film.stops >= 1)
+        #expect(w.only?.hasVideo == false)
+        #expect(w.library.live == nil)
+    }
+
+    @Test func aMeetingWithNothingToRecordStopsItsFilm() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        w.screenOn = true
+        w.recorder.starts = []
+        await w.meetings.start()
+        await w.settle()
+        #expect(w.library.meetings.isEmpty)
+        #expect(w.films.allSatisfy { !$0.isRunning })
+        #expect((try? FileManager.default.contentsOfDirectory(atPath: w.folder.path)) == [])
+    }
+
+    /// Check 12: what is dictated is pasted on the screen.
+    @Test func thePictureStandsStillFromADictationToThreeSecondsAfter() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        w.meetings.dictating(true)
+        #expect(w.film.holds == [true])
+        // Not shown as filming while nothing of the screen is kept.
+        #expect(w.library.live?.filming == false)
+        w.meetings.dictating(false)
+        await w.settle()
+        w.clock.advance(by: .seconds(2))
+        await w.settle()
+        #expect(w.film.holds == [true])
+        #expect(w.library.live?.filming == false)
+        w.clock.advance(by: .seconds(1.5))
+        await w.until("released") { w.film.holds == [true, false] }
+        #expect(w.library.live?.filming == true)
+        await w.meetings.stop(.user)
+    }
+
+    @Test func anotherDictationWithinThoseSecondsKeepsThePictureStill() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        w.meetings.dictating(true)
+        w.meetings.dictating(false)
+        await w.settle()
+        w.clock.advance(by: .seconds(2))
+        w.meetings.dictating(true)
+        await w.settle()
+        w.clock.advance(by: .seconds(5))
+        await w.settle()
+        #expect(!w.film.holds.contains(false))
+        await w.meetings.stop(.user)
+    }
+
+    @Test(arguments: [true, false])
+    func aMeetingStartedAroundADictationStartsStill(isStillDictating: Bool) async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        w.screenOn = true
+        w.meetings.dictating(true)
+        if !isStillDictating { w.meetings.dictating(false) }
+        await w.meetings.start()
+        await w.until("asked") { w.films.first?.holds.first == true }
+        #expect(!w.film.holds.contains(false))
+        await w.meetings.stop(.user)
+    }
+
+    @Test func theSwitchTurnedOffStopsTheFilmAndTurnedOnCountsFromTheNextMeeting() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        w.screenOn = false
+        w.meetings.screenSwitched(false)
+        await w.until("stopped") { w.film.stops == 1 }
+        #expect(w.library.live?.filming == false)
+        #expect(w.library.live?.notice == nil)
+        #expect(w.recorder.isRecording)
+        w.screenOn = true
+        w.meetings.screenSwitched(true)
+        await w.settle()
+        #expect(w.films.count == 1)
+        await w.meetings.stop(.user)
+        await w.done()
+        #expect(w.only?.hasVideo == true)
+        await w.startFilmed()
+        #expect(w.films.count == 2)
+        await w.meetings.stop(.user)
+    }
+
+    /// Check 19: a meeting whose film was cut off by a crash has it, and one whose film is gone says so.
+    @Test(arguments: [true, false])
+    func whetherAMeetingHasAFilmComesFromItsFiles(isThere: Bool) async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        let id = try #require(w.only?.id)
+        await w.meetings.stop(.user)
+        await w.done()
+        var meeting = try #require(w.only)
+        meeting.hasVideo = !isThere
+        try JSONEncoder().encode(meeting).write(to: w.folder.appending(path: "\(id.uuidString)/meeting.json"))
+        try w.store.save(meeting)
+        if !isThere { try FileManager.default.removeItem(at: w.folder.appending(path: "\(id.uuidString)/screen.mov")) }
+        w.nextStart()
+        #expect(w.only?.hasVideo == isThere)
+    }
+
+    @Test func aDeleteThatFailsIsTriedAgainAtTheNextStart() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        let id = try #require(w.only?.id)
+        await w.meetings.stop(.user)
+        await w.done()
+        let place = w.folder.appending(path: id.uuidString).path
+        // A folder that doesn't let its files go.
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: place)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: place) }
+        w.meetings.delete(id)
+        #expect(w.library.meetings.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: place))
+        w.nextStart()
+        #expect(w.library.meetings.isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: place)
+        w.nextStart()
+        #expect(w.library.meetings.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: place))
+    }
+
+    @Test func deletingWhileTheFilmClosesLeavesNoFile() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        let id = try #require(w.only?.id)
+        w.film.isClosing = true
+        let stopping = Task { await w.meetings.stop(.user) }
+        await w.until("closing") { w.film.stops == 1 }
+        w.meetings.delete(id)
+        #expect(w.library.meetings.isEmpty)
+        w.film.isClosing = false
+        await stopping.value
+        await w.settle()
+        #expect(!FileManager.default.fileExists(atPath: w.folder.appending(path: id.uuidString).path))
+    }
+
+    /// The film lies on the same disk as the sound, so what it takes counts in the rule.
+    @Test func the2GBRuleCountsVideo() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        let film = try #require(w.film.url)
+        w.mac.freeNow = {
+            let size = (try? FileManager.default.attributesOfItem(atPath: film.path))?[.size] as? Int ?? 0
+            return 2_000_010_000 - Int64(size)
+        }
+        await w.pass(1)
+        #expect(w.meetings.isRecording)
+        w.film.grow(to: 20_000)
+        await w.pass(1)
+        await w.until("stopped") { w.only?.stopReason == .diskFull }
+        #expect(w.film.stops == 1)
+        #expect(w.only?.hasVideo == true)
+    }
+
+    @Test func theFilmIsLeftOutOfBackupsAndGoesWithItsMeeting() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        let id = try #require(w.only?.id), film = try #require(w.film.url)
+        // What Time Machine itself says of the film, while it is being written.
+        let ask = Process(), answer = Pipe()
+        ask.executableURL = URL(filePath: "/usr/bin/tmutil")
+        ask.arguments = ["isexcluded", film.path]
+        ask.standardOutput = answer
+        try ask.run()
+        ask.waitUntilExit()
+        let said = String(decoding: answer.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(said.contains("[Excluded]"))
+        await w.meetings.stop(.user)
+        await w.done()
+        w.meetings.delete(id)
+        #expect(!FileManager.default.fileExists(atPath: film.path))
+        #expect(!FileManager.default.fileExists(atPath: w.folder.appending(path: id.uuidString).path))
     }
 }

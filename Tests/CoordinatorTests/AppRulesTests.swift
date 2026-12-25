@@ -1,4 +1,5 @@
 import Contracts
+import Foundation
 import Platform
 import Testing
 
@@ -15,7 +16,7 @@ import Testing
             placement: { log.lines.append("placement \($0)") },
             pill: { log.lines.append("pill") },
             openAtLogin: { log.lines.append("login \($0)") },
-            model: { log.lines.append("model \($0)") })
+            model: { log.lines.append("model \($0)") }, screen: { log.lines.append("screen \($0)") })
         return (follower, log)
     }
 
@@ -218,7 +219,7 @@ import Testing
         #expect(count == 0)
     }
 
-    @Test(arguments: [PasteResult.secureField, .noPermission]) func onlyARealPasteCounts(result: PasteResult) async {
+    @Test(arguments: [PasteResult.locked, .noPermission]) func onlyARealPasteCounts(result: PasteResult) async {
         let inner = Inner()
         inner.result = result
         var count = 0
@@ -311,5 +312,67 @@ import Testing
         loader.changed(.ultra, .ready)
         try? await Task.sleep(for: .milliseconds(50))
         #expect(!loader.hasLoaded)
+    }
+}
+
+/// Check 2 and 15 of the screen: only the switch ever asks macOS.
+@MainActor @Suite struct ScreenAccessTests {
+    private final class Mac {
+        var allowed = false
+        var asks = 0
+    }
+
+    private func make(_ mac: Mac, _ defaults: UserDefaults) -> ScreenAsking {
+        ScreenAsking(canSee: { mac.allowed }, ask: { mac.asks += 1 }, defaults: defaults)
+    }
+
+    private func emptyDefaults() -> (UserDefaults, String) {
+        let name = "uxie-test-\(UUID().uuidString)"
+        return (UserDefaults(suiteName: name)!, name)
+    }
+
+    @Test func turningTheSwitchOnAsksOnceAndNotAgainAfterARefusal() {
+        let mac = Mac()
+        let (defaults, name) = emptyDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let asking = make(mac, defaults)
+        #expect(asking.access == .unknown)
+        #expect(mac.asks == 0)
+        asking.switchedOn()
+        asking.switchedOn()
+        #expect(mac.asks == 1)
+        #expect(asking.access == .refused)
+        // Said also after a restart, without asking.
+        #expect(make(mac, defaults).access == .refused)
+        #expect(mac.asks == 1)
+    }
+
+    @Test func whereItIsAllowedNothingIsAsked() {
+        let mac = Mac()
+        mac.allowed = true
+        let (defaults, name) = emptyDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let asking = make(mac, defaults)
+        asking.switchedOn()
+        #expect(mac.asks == 0)
+        #expect(asking.access == .allowed)
+    }
+
+    @Test(arguments: [true, false])
+    func theScreenIsToldOnlyWhenTheSwitchIsFlippedNeverAtLaunch(onAtLaunch: Bool) {
+        var told: [Bool] = []
+        let follower = SettingsFollower(
+            shortcut: { _, _ in }, microphone: { _ in }, placement: { _ in }, pill: {}, openAtLogin: { _ in },
+            model: { _ in }, screen: { told.append($0) })
+        var settings = AppSettings()
+        settings.recordScreen = onAtLaunch
+        follower.apply(settings)
+        #expect(told.isEmpty)
+        settings.cleanText.toggle()
+        follower.apply(settings)
+        #expect(told.isEmpty)
+        settings.recordScreen.toggle()
+        follower.apply(settings)
+        #expect(told == [!onAtLaunch])
     }
 }

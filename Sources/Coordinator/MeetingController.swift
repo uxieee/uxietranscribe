@@ -31,9 +31,23 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         }
     }
 
+    /// The film of the screen: whether the switch is on, and what records it.
+    public struct Screen {
+        let isOn: () -> Bool
+        let make: () -> any ScreenRecording
+
+        public init(isOn: @escaping () -> Bool, make: @escaping () -> any ScreenRecording) {
+            self.isOn = isOn
+            self.make = make
+        }
+    }
+
     public typealias TurnMaker = (_ me: [TimedWord], _ them: [TimedWord], _ leftOut: [LeftOut]) -> [Turn]
 
     private static let leastFree: Int64 = 2_000_000_000
+    /// After a dictation the picture of the screen stands still this much longer, as its text was just pasted there.
+    private static let stillAfter = Duration.seconds(3)
+    private static let filmName = "screen.mov"
     /// In dBFS. Both sides below this for `quietLimit` ends a forgotten meeting.
     private static let quiet: Float = -45
     private static let quietLimit = Duration.seconds(15 * 60)
@@ -54,6 +68,9 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         var isMicrophoneRefused: Bool
         var leftOutFrom: Double?
         var unwritten: Set<Side> = []
+        var film: (any ScreenRecording)?
+        /// The film has its first picture.
+        var isFilming = false
         var seconds: Double { elapsed() / .seconds(1) }
     }
 
@@ -69,6 +86,12 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
     private let stopwatch: () -> () -> Duration
     private let mac: MacFacts
     private let microphoneUID: () -> String?
+    private let screen: Screen?
+    /// The picture stands still: a dictation, or the seconds after one.
+    private var isStill = false
+    private var stillEnding: Task<Void, Never>?
+    /// Meetings whose recording is still being closed.
+    private var closing: Set<UUID> = []
 
     private var current: Current?
     private var ticking: Task<Void, Never>?
@@ -92,7 +115,7 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         folder: URL, library: Library, store: any LibraryStore, recorder: any MeetingRecording,
         transcriber: any LongTranscribing, turns: @escaping TurnMaker,
         queue: @escaping (@escaping @MainActor () async -> Void) -> Void, clock: some Clock<Duration>, mac: MacFacts,
-        microphoneUID: @escaping () -> String?
+        microphoneUID: @escaping () -> String?, screen: Screen? = nil
     ) {
         self.folder = folder
         self.library = library
@@ -105,6 +128,7 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         stopwatch = { Self.stopwatch(clock) }
         self.mac = mac
         self.microphoneUID = microphoneUID
+        self.screen = screen
     }
 
     // MARK: Recording
@@ -160,13 +184,18 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         }
 
         listen()
+        if let screen, screen.isOn() { begin(screen.make(), of: id, in: place) }
         let sides = await recorder.start(in: place, microphoneUID: microphoneUID())
         // Stopped meanwhile, which `stop` has seen to.
         guard current?.id == id else { return }
         guard !sides.isEmpty else { return await endWithNothingLeft(id) }
-        if notice == nil {
-            notice = !sides.contains(.them) ? .lost(.them) : !sides.contains(.me) ? .lost(.me) : nil
+        // A side that didn't start matters more than a picture that didn't.
+        let lost: MeetingNotice? = !sides.contains(.them) ? .lost(.them) : !sides.contains(.me) ? .lost(.me) : nil
+        switch notice {
+        case nil, .noPicture:
+            if let lost { notice = lost }
             show()
+        default: break
         }
         guard isFirst, !(await mac.canHear()), current?.id == id else { return }
         await blocked(id)
@@ -183,27 +212,29 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         _ = await recorder.stop()
         guard let after = current, after.id == id else { return }
         // Heard while it was closing: then it is a meeting, and kept.
-        if after.hasHeardThem { await stop(.user) } else { discard(id) }
+        if after.hasHeardThem { await stop(.user) } else { await discard(id) }
     }
 
     /// Neither side is left. What was recorded before that is kept like any meeting.
     private func endWithNothingLeft(_ id: UUID) async {
         let recorded = await recorder.stop()
         guard current?.id == id else { return }
-        guard recorded > 0 else { return discard(id) }
+        guard recorded > 0 else { return await discard(id) }
         await stop(.user)
         say(.nothingToRecord)
     }
 
     /// Nothing could be recorded, so there is no meeting.
-    private func discard(_ id: UUID) {
+    private func discard(_ id: UUID) async {
         ticking?.cancel()
+        let film = current?.film
         current = nil
         mac.keepAwake(false)
         library.meetings.removeAll { $0.id == id }
         try? store.deleteMeeting(id)
-        try? FileManager.default.removeItem(at: folder(id))
         say(.nothingToRecord)
+        await film?.stop()
+        try? FileManager.default.removeItem(at: folder(id))
     }
 
     /// For Quit. False when there is no meeting to stop or to close, so the app can quit at once. Otherwise `done` is
@@ -232,8 +263,15 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         let wakesBefore = wakes
         let length = recording.seconds
         mac.keepAwake(false)
+        closing.insert(recording.id)
         let seconds = await recorder.stop()
+        // After the sound, which ends at the click. The player cuts the picture to the sound.
+        await recording.film?.stop()
+        closing.remove(recording.id)
+        // Deleted while it was closing.
+        if deleted().contains(recording.id) { remove(recording.id) }
         change(recording.id) { meeting in
+            meeting.hasVideo = hasFilm(recording.id)
             if let from = recording.leftOutFrom { meeting.leftOut.append(LeftOut(start: from, end: length)) }
             meeting.stopReason = reason
             meeting.seconds = seconds
@@ -252,10 +290,85 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
     public func dictating(_ on: Bool) {
         guard on != isDictating else { return }
         isDictating = on
+        standStill(on)
         // The recorder is always told: a meeting that is still starting already has its microphone open.
         guard current != nil else { return recorder.leaveOutMicrophone(on) }
         leaveOut(on)
         show()
+    }
+
+    // MARK: The screen
+
+    /// Turned off, the film ends at once and the sound goes on. Turned on, it counts from the next meeting.
+    public func screenSwitched(_ on: Bool) {
+        guard !on, let recording = current, let film = recording.film else { return }
+        current?.film = nil
+        current?.isFilming = false
+        show()
+        end(film, of: recording.id)
+    }
+
+    /// The film starts beside the sound, which never waits for it.
+    private func begin(_ film: any ScreenRecording, of id: UUID, in place: URL) {
+        current?.film = film
+        film.onFailed = { [weak self, weak film] in
+            guard let film else { return }
+            self?.lostPicture(film, refused: false)
+        }
+        if isStill { film.hold(true) }
+        Task {
+            do {
+                try await film.start(to: place.appending(path: Self.filmName))
+            } catch {
+                return lostPicture(film, refused: error is ScreenRefused)
+            }
+            // Over meanwhile: then it films no longer than the meeting.
+            guard current?.film === film else { return await film.stop() }
+            current?.isFilming = true
+            change(id) { $0.hasVideo = true }
+            show()
+        }
+    }
+
+    private func lostPicture(_ film: any ScreenRecording, refused: Bool) {
+        guard let recording = current, recording.film === film else { return }
+        current?.film = nil
+        current?.isFilming = false
+        // Said, unless something about the sound is being said.
+        if notice == nil || notice == .noSoundYet { notice = .noPicture(refused: refused) }
+        show()
+        end(film, of: recording.id)
+    }
+
+    private func end(_ film: any ScreenRecording, of id: UUID) {
+        Task {
+            await film.stop()
+            change(id) { $0.hasVideo = hasFilm(id) }
+        }
+    }
+
+    /// From the start of a dictation until a few seconds after it, however it ends.
+    private func standStill(_ on: Bool) {
+        stillEnding?.cancel()
+        if on { return setStill(true) }
+        stillEnding = Task { [weak self, clock] in
+            try? await clock.sleep(for: Self.stillAfter)
+            guard !Task.isCancelled else { return }
+            self?.setStill(false)
+        }
+    }
+
+    private func setStill(_ on: Bool) {
+        guard on != isStill else { return }
+        isStill = on
+        current?.film?.hold(on)
+        show()
+    }
+
+    /// Whether a meeting has a film is what its folder says.
+    private func hasFilm(_ id: UUID) -> Bool {
+        let file = folder(id).appending(path: Self.filmName)
+        return ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int ?? 0) > 0
     }
 
     public func dismissNotice() {
@@ -341,6 +454,8 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
     private func show() {
         guard let recording = current else { return }
         library.live?.notice = recording.leftOutFrom != nil ? .voiceLeftOut : notice
+        // While the picture stands still nothing of the screen is kept, and it isn't said that it is.
+        library.live?.filming = recording.isFilming && !isStill
     }
 
     private func say(_ problem: MeetingNotice) {
@@ -355,12 +470,22 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
     public func recover() {
         let rows = (try? store.meetings()) ?? []
         var found = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // What couldn't be removed whole before is tried again, and never listed.
+        for id in deleted() {
+            found[id] = nil
+            remove(id)
+        }
+        let gone = deleted()
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
             // The folder is written first, so it is never behind the database.
-            guard let id = UUID(uuidString: name) else { continue }
+            guard let id = UUID(uuidString: name), !gone.contains(id) else { continue }
             if let meeting = written(id) ?? (found[id] == nil ? unnoted(id) : nil) { found[id] = meeting }
         }
-        library.meetings = found.values.sorted { $0.startedAt > $1.startedAt }
+        library.meetings = found.values.map { meeting in
+            var meeting = meeting
+            meeting.hasVideo = hasFilm(meeting.id)
+            return meeting
+        }.sorted { $0.startedAt > $1.startedAt }
         for meeting in library.meetings where meeting.id != current?.id {
             if rows.first(where: { $0.id == meeting.id }) != meeting { save(meeting) }
             var isCutOff = meeting.stopReason == nil
@@ -412,7 +537,29 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         transcribing[id]?.cancel()
         library.meetings.removeAll { $0.id == id }
         try? store.deleteMeeting(id)
+        // Noted first: a folder that can't be removed whole now is tried again at the next start.
+        note(deleted: deleted().union([id]))
+        // One still being closed is removed when it is.
+        if !closing.contains(id) { remove(id) }
+    }
+
+    private var deletedList: URL { folder.appending(path: "deleted.json") }
+
+    private func deleted() -> Set<UUID> {
+        (try? Data(contentsOf: deletedList)).flatMap { try? JSONDecoder().decode(Set<UUID>.self, from: $0) } ?? []
+    }
+
+    private func note(deleted ids: Set<UUID>) {
+        if ids.isEmpty {
+            try? FileManager.default.removeItem(at: deletedList)
+        } else {
+            try? JSONEncoder().encode(ids).write(to: deletedList, options: .atomic)
+        }
+    }
+
+    private func remove(_ id: UUID) {
         try? FileManager.default.removeItem(at: folder(id))
+        if !FileManager.default.fileExists(atPath: folder(id).path) { note(deleted: deleted().subtracting([id])) }
     }
 
     private func transcribe(_ id: UUID) {

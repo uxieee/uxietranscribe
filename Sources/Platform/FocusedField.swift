@@ -3,6 +3,8 @@ import ApplicationServices
 
 /// What the app needs to know about the place it is about to paste into.
 public struct FocusedField: Equatable, Sendable {
+    /// A password field, or secure input is on: nothing is put in front of the text, and one left on the clipboard is
+    /// concealed. It is pasted into like any other place.
     public let isSecure: Bool
     public let characterBefore: Character?
     /// Its role is known and nothing in it can be edited. When unsure, false.
@@ -20,16 +22,15 @@ public struct FocusedField: Equatable, Sendable {
         "AXWebArea", "AXList", "AXOutline", "AXTable", "AXBrowser", "AXScrollArea", "AXImage", "AXButton", "AXRow", "AXCell",
     ]
 
-    /// Asks the app in front, for at most 50 ms in total. If it doesn't answer, only macOS's secure input counts.
+    /// Asks the app in front, for at most 50 ms in total.
     @MainActor public static func current() -> FocusedField {
         let secureInput = Permissions.secureInputActive()
         let deadline = ContinuousClock.now + .milliseconds(50)
-        guard !secureInput,
-            let field: AXUIElement = read(kAXFocusedUIElementAttribute, of: AXUIElementCreateSystemWide(), by: deadline)
+        guard let field: AXUIElement = read(kAXFocusedUIElementAttribute, of: AXUIElementCreateSystemWide(), by: deadline)
         else { return FocusedField(isSecure: secureInput, characterBefore: nil) }
 
         let subrole: String? = read(kAXSubroleAttribute, of: field, by: deadline)
-        if subrole == kAXSecureTextFieldSubrole { return FocusedField(isSecure: true, characterBefore: nil) }
+        let isSecure = secureInput || subrole == kAXSecureTextFieldSubrole
         let role: String? = read(kAXRoleAttribute, of: field, by: deadline)
         // Only a role that is never typed into is worth the further questions.
         var isNone = false
@@ -38,8 +39,10 @@ public struct FocusedField: Equatable, Sendable {
             isNone = isCertainlyNoTextField(
                 role: role, canEdit: canEdit(field, by: deadline), hasEditableAncestor: ancestor != nil)
         }
+        // What stands before the cursor isn't asked for where it is secret.
         return FocusedField(
-            isSecure: false, characterBefore: characterBefore(in: field, by: deadline), isCertainlyNoTextField: isNone)
+            isSecure: isSecure, characterBefore: isSecure ? nil : characterBefore(in: field, by: deadline),
+            isCertainlyNoTextField: isNone)
     }
 
     /// Its role is known and nothing in it can be edited.

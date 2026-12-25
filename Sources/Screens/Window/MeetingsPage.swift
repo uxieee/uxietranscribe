@@ -3,6 +3,7 @@ import AppKit
 import Contracts
 import Observation
 import Speech
+import Storage
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -25,13 +26,57 @@ import UniformTypeIdentifiers
     @ObservationIgnored var popUp: (NSMenu, NSView) -> Void = { menu, button in PopMenu(menu).open(under: button) }
 
     private let showsVideo: Bool
+    private let settings: SettingsStore?
+    /// Where the choice is kept without a settings store.
+    private var timesHere = true
 
-    init(library: Library, actions: MeetingActions, copier: Copier = Copier(), showsVideo: Bool = false) {
+    init(
+        library: Library, actions: MeetingActions, copier: Copier = Copier(), showsVideo: Bool = false,
+        settings: SettingsStore? = nil
+    ) {
+        self.settings = settings
         self.library = library
         self.actions = actions
         self.copier = copier
         self.showsVideo = showsVideo
     }
+
+    /// The times of the lines, on the page and in what is copied and saved. Remembered for meetings.
+    var showsTimes: Bool {
+        get { settings?.value.meetingTimes ?? timesHere }
+        set {
+            pointed = nil
+            if let settings { settings.value.meetingTimes = newValue } else { timesHere = newValue }
+        }
+    }
+
+    /// A line on the page: a turn, or with the times on each stretch of a long one.
+    struct Line: Equatable {
+        let turn: Int
+        let start: Double
+        let text: String
+        let isFirst, isLast: Bool
+    }
+
+    /// Made again only when the transcript or the setting changes: splitting a long meeting's words takes
+    /// milliseconds, and these are asked for ten times a second while it plays.
+    func lines(_ meeting: Meeting) -> [Line] {
+        let times = showsTimes
+        if let made, made.id == meeting.id, made.times == times, made.turns == meeting.turns { return made.lines }
+        let lines = meeting.turns.enumerated().flatMap { index, turn in
+            let parts = times ? Transcript.lines(turn).map { ($0.start, $0.text) } : [(turn.start, turn.text)]
+            return parts.enumerated().map { part, line in
+                Line(turn: index, start: line.0, text: line.1, isFirst: part == 0, isLast: part == parts.count - 1)
+            }
+        }
+        made = (meeting.id, meeting.turns, times, lines)
+        linesMade += 1
+        return lines
+    }
+
+    @ObservationIgnored private var made: (id: UUID, turns: [Turn], times: Bool, lines: [Line])?
+    /// How often the lines were worked out.
+    @ObservationIgnored private(set) var linesMade = 0
 
     /// The meeting was filmed, and video is on.
     func hasFilm(_ meeting: Meeting) -> Bool { showsVideo && meeting.hasVideo }
@@ -123,12 +168,12 @@ import UniformTypeIdentifiers
     func jump(toPart part: Double) { jump(to: part * (shown?.seconds ?? 0)) }
 
     /// The line being played, or nil before anything is.
-    var playingTurn: Int? {
-        guard player.time > 0 || player.isPlaying else { return nil }
-        return shown?.turns.lastIndex { $0.start <= player.time }
+    var playingLine: Int? {
+        guard player.time > 0 || player.isPlaying, let shown else { return nil }
+        return lines(shown).lastIndex { $0.start <= player.time }
     }
 
-    func copy(_ meeting: Meeting) { copier.copy(Transcript.file(meeting), id: meeting.id) }
+    func copy(_ meeting: Meeting) { copier.copy(Transcript.file(meeting, times: showsTimes), id: meeting.id) }
 
     static func suggestedName(_ meeting: Meeting) -> String {
         meeting.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: ".") + ".txt"
@@ -136,7 +181,7 @@ import UniformTypeIdentifiers
 
     func save(_ meeting: Meeting, to url: URL) {
         do {
-            try Data(Transcript.file(meeting).utf8).write(to: url, options: .atomic)
+            try Data(Transcript.file(meeting, times: showsTimes).utf8).write(to: url, options: .atomic)
             message = nil
         } catch {
             message = Self.notSaved
@@ -326,6 +371,7 @@ struct MeetingsPage: View {
         ) {
             // Wherever there are words to read, also the ones an earlier try left.
             if Self.hasText(meeting) {
+                TimesSwitch(isOn: Binding(get: { model.showsTimes }, set: { model.showsTimes = $0 }))
                 Button { model.copy(meeting) } label: {
                     let words = model.copier.label(for: meeting.id)
                     ToolLabel(words: words, icon: words == "Copy" ? "square.on.square" : "checkmark", hugs: true)
@@ -448,12 +494,14 @@ struct MeetingsPage: View {
     }
 
     private func transcript(_ meeting: Meeting) -> some View {
-        ScrollViewReader { scroll in
+        // Once for all the rows.
+        let playing = model.playingLine
+        return ScrollViewReader { scroll in
             ScrollView {
                 Group {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(meeting.turns.enumerated()), id: \.offset) { index, turn in
-                            line(turn, at: index, of: meeting).id(index)
+                        ForEach(Array(model.lines(meeting).enumerated()), id: \.offset) { index, line in
+                            row(line, at: index, of: meeting, playing: playing).id(index)
                         }
                     }
                     .padding(EdgeInsets(top: 0, leading: 22, bottom: 20, trailing: 22))
@@ -461,34 +509,35 @@ struct MeetingsPage: View {
                 .thinScrollBars()
             }
             // Keeps the line being played in view.
-            .onChange(of: model.playingTurn) { _, now in
+            .onChange(of: playing) { _, now in
                 if model.player.isPlaying, let now { scroll.scrollTo(now, anchor: .center) }
             }
         }
         .padding(.top, 18)
     }
 
-    private func line(_ turn: Turn, at index: Int, of meeting: Meeting) -> some View {
+    private func row(_ line: MeetingsModel.Line, at index: Int, of meeting: Meeting, playing: Int?) -> some View {
+        let turn = meeting.turns[line.turn]
         let voice = SpeechLine.voice(turn.side, speaker: turn.speaker, names: meeting.speakers)
-        let isPlaying = model.playingTurn == index
+        let isPlaying = playing == index
         let hours = meeting.seconds >= 3_600
-        // Only the others can be named, and only once they are told apart.
-        let speaker = speakers?.isShown == true && turn.side == .them ? turn.speaker : nil
+        // Only the others can be named, and only once they are told apart. A name stands at its turn's first line.
+        let speaker = line.isFirst && speakers?.isShown == true && turn.side == .them ? turn.speaker : nil
         let known = speaker.flatMap { meeting.speakers[$0] }
         // A guess is asked about once, on its first line.
-        let asks = known?.isGuess == true && meeting.turns.firstIndex { $0.speaker == speaker } == index
+        let asks = known?.isGuess == true && meeting.turns.firstIndex { $0.speaker == speaker } == line.turn
         return VStack(alignment: .leading, spacing: 0) {
-        Button { model.jump(to: turn.start) } label: {
+        Button { model.jump(to: line.start) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 // Its place is kept where a button stands over it.
                 Text(voice.name).fontWeight(.semibold).foregroundStyle(voice.colour)
                     .frame(width: 78, alignment: .leading)
-                    .opacity(speaker == nil ? 1 : 0)
-                Text(turn.text).font(.system(size: 15)).lineSpacing(4)
+                    .opacity(speaker == nil && line.isFirst ? 1 : 0)
+                Text(line.text).font(.system(size: 15)).lineSpacing(4)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .multilineTextAlignment(.leading)
                 // Its place is kept, so the words don't move when it shows.
-                Text(model.pointed == index ? MeetingText.time(turn.start) : "")
+                Text(model.showsTimes || model.pointed == index ? MeetingText.time(line.start) : "")
                     .font(.number(13, .regular)).foregroundStyle(Color.sub).lineLimit(1)
                     // A click plays from here, so the time, which shows under the pointer, has the soft fill.
                     .background {
@@ -498,14 +547,15 @@ struct MeetingsPage: View {
                     }
                     .frame(width: hours ? 60 : 40, alignment: .trailing)
             }
-            .padding(EdgeInsets(top: 13, leading: 12, bottom: 13, trailing: 12))
+            // A turn's lines sit close: they are one person still talking.
+            .padding(EdgeInsets(top: line.isFirst ? 13 : 3, leading: 12, bottom: line.isLast ? 13 : 3, trailing: 12))
             .background(isPlaying ? Color.voiceFill : .clear, in: .rect(cornerRadius: 12))
             .contentShape(.rect)
         }
         // No hand where a click plays nothing.
         .buttonStyle(BareButtonStyle(hand: !meeting.isRecordingGone))
-        .accessibilityLabel("\(voice.name), \(MeetingText.time(turn.start)): \(turn.text)")
-        .help(meeting.isRecordingGone ? "" : "Go to \(MeetingText.time(turn.start))")
+        .accessibilityLabel("\(voice.name), \(MeetingText.time(line.start)): \(line.text)")
+        .help(meeting.isRecordingGone ? "" : "Go to \(MeetingText.time(line.start))")
         .overlay(alignment: .topLeading) {
             if let speaker, let speakers {
                 SpeakerNameButton(
@@ -523,7 +573,7 @@ struct MeetingsPage: View {
         }
         // A thin line between people, but not along the line that is marked.
         .overlay(alignment: .top) {
-            if index > 0, !isPlaying, model.playingTurn != index - 1 {
+            if index > 0, line.isFirst, !isPlaying, playing != index - 1 {
                 Color.line.opacity(0.6).frame(height: 1).padding(.horizontal, 12)
             }
         }

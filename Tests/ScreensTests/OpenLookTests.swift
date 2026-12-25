@@ -193,6 +193,8 @@ import Testing
         try drawn.click("Delete all")
         try await drawn.read(until: "Delete all texts?")
         try await drawn.settle()
+        // The dark area counts a click only once it has stood a moment.
+        try await Task.sleep(for: Question.deaf)
         try drawn.click(at: meetings)
         await eventually { !main.history.asksToDeleteAll || main.page != .home }
         #expect(main.page == .home)
@@ -210,6 +212,22 @@ import Testing
         try drawn.click("Cancel")
         await eventually { main.meetings.deleting == nil }
         #expect(main.meetings.deleting == nil)
+    }
+
+    /// The next row moves up under the pointer, and the second click of a double click must not reach its Delete.
+    @Test(.keyWindow, arguments: [80, 250, 450]) func aDoubleClickOnATextsDeleteTakesOneText(apart: Int) async throws {
+        let (main, drawn, done) = try await window()
+        defer { done() }
+        let before = main.history.items.count
+        try drawn.click(at: try #require(drawn.lines.first { $0.text.contains(MadeUp.texts[0].prefix(12)) }).at)
+        try await drawn.read(until: "Delete")
+        try await drawn.settle()
+        let spot = try #require(drawn.lines.first { $0.text == "Delete" || $0.text.hasSuffix(" Delete") || $0.text.contains("Delete Copy") }, said(drawn)).at
+        try drawn.click(at: spot)
+        try await Task.sleep(for: .milliseconds(apart))
+        try drawn.click(at: spot, count: 2)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(main.history.items.count == before - 1)
     }
 
     @Test func anOpenedTextReadsLikeItsRow() async throws {

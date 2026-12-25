@@ -59,7 +59,8 @@ typealias SideSound = @Sendable (AVAudioPCMBuffer, _ time: Double) -> Void
     /// Goes up with each recording, so a tap that opens late can't join a later one.
     private var recording = 0
     private var folder: URL?
-    private var startedAt = 0.0
+    /// The host time, in seconds, that is the start of the running recording's tracks.
+    public private(set) var startedAt = 0.0
     private var chosen: String?
     private var current: Microphone?
     private var openedAt = 0.0

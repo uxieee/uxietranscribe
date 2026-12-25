@@ -242,7 +242,11 @@ import Testing
         }
         #expect(try shown.colour(blank.x, blank.y) == before, "the line itself")
         let time = try await shown.find("0:00")
-        let found = try shown.colour(time.minX - 3, time.midY)
+        // The player says "0:00" too: the line's time is the one level with its words.
+        #expect(abs(time.midY - words.midY) < 8, "\(time) \(words)")
+        // Above the digits, in their middle: well inside the fill. The reader's box is wider than the digits, so a
+        // point beside it can land on the fill's soft edge.
+        let found = try shown.colour(time.midX, time.midY - 8)
         #expect(Self.isNear(found, try swatch.colour(10, 10)), "\(String(found, radix: 16))")
     }
 

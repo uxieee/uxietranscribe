@@ -59,6 +59,9 @@ enum MeetingText {
         case .lowDisk: ("Less than 2 GB is free", nil)
         case .cannotSave(.me): ("Your voice can't be saved", nil)
         case .cannotSave(.them): ("The others can't be saved", nil)
+        case .noPicture(refused: true):
+            ("No video: macOS isn't allowing it", Button(title: "Open settings") { $0.openScreenSettings() })
+        case .noPicture(refused: false): ("No video: the screen can't be filmed", nil)
         }
     }
 

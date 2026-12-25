@@ -33,14 +33,29 @@ public struct LongText: Equatable, Sendable {
     }
 }
 
+/// Where a new timed line starts inside a turn's or a paragraph's text, when someone talks for long.
+public struct TimeMark: Codable, Equatable, Sendable {
+    /// Which word of the text starts the line, counted from 0 with the text split at spaces.
+    public let word: Int
+    public let time: Double
+
+    public init(word: Int, time: Double) {
+        self.word = word
+        self.time = time
+    }
+}
+
 public struct Turn: Codable, Equatable, Sendable {
     public let side: Side
     public let start: Double
     public let text: String
     /// Which speaker of this meeting, once speakers were looked for.
     public var speaker: Int?
+    /// The times after the first, when there are any.
+    public var marks: [TimeMark]?
 
-    public init(side: Side, start: Double, text: String, speaker: Int? = nil) {
+    public init(side: Side, start: Double, text: String, speaker: Int? = nil, marks: [TimeMark]? = nil) {
+        self.marks = marks
         self.speaker = speaker
         self.side = side
         self.start = start
@@ -165,6 +180,8 @@ public enum MeetingNotice: Equatable, Sendable {
     case noSoundYet, blocked, noMicrophone, nothingToRecord, lost(Side), voiceLeftOut, stopped(StopReason), lowDisk
     /// That side's track can't be written.
     case cannotSave(Side)
+    /// The sound is recorded and the screen isn't: `refused` when macOS doesn't allow it.
+    case noPicture(refused: Bool)
 }
 
 /// The meeting that is being recorded now.
@@ -174,13 +191,18 @@ public struct LiveMeeting: Equatable, Sendable {
     /// The last 58 levels, each 0...1.
     public var me, them: [Float]
     public var notice: MeetingNotice?
+    /// True only while pictures of the screen are really being written.
+    public var filming: Bool
 
-    public init(isRecording: Bool, elapsed: Double, me: [Float], them: [Float], notice: MeetingNotice?) {
+    public init(
+        isRecording: Bool, elapsed: Double, me: [Float], them: [Float], notice: MeetingNotice?, filming: Bool = false
+    ) {
         self.isRecording = isRecording
         self.elapsed = elapsed
         self.me = me
         self.them = them
         self.notice = notice
+        self.filming = filming
     }
 }
 

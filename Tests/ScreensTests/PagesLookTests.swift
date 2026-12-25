@@ -8,17 +8,35 @@ import Testing
 
 /// How Meetings and Files look, detail by detail.
 @MainActor @Suite(.timeLimit(.minutes(5))) struct PagesLookTests {
-    private func y(of words: String, in drawn: Drawn) async throws -> CGFloat {
+    /// Where the one line with those words stands. Words that stand twice are told apart by how far left they are.
+    private func y(of words: String, in drawn: Drawn, leftOf edge: CGFloat = .infinity) async throws -> CGFloat {
         try await drawn.read(until: words)
         try await drawn.settle()
-        return try #require(drawn.lines.first { $0.text.contains(words) }, "\(drawn.lines.map(\.text))").at.y
+        let found = drawn.lines.filter { $0.text.contains(words) && $0.at.x < edge }
+        try #require(found.count == 1, "\(drawn.lines.map(\.text))")
+        return found[0].at.y
+    }
+
+    private func picture(of drawn: Drawn) throws -> (NSView, NSBitmapImageRep) {
+        let view = try #require(drawn.window.contentView)
+        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: image)
+        return (view, image)
+    }
+
+    /// The rows of pixels from a height, counted in points from the bottom, down to the bottom.
+    private func rows(of drawn: Drawn, below y: CGFloat) throws -> [Data] {
+        let (view, image) = try picture(of: drawn)
+        let first = Int((view.bounds.height - y) * CGFloat(image.pixelsHigh) / view.bounds.height)
+        let pixels = try #require(image.bitmapData)
+        return (first..<image.pixelsHigh).map {
+            Data(bytes: pixels + $0 * image.bytesPerRow, count: image.pixelsWide * image.bitsPerPixel / 8)
+        }
     }
 
     /// The colour at a point counted from the bottom left, in points, as `Drawn` reads words.
     private func colour(of drawn: Drawn, x: CGFloat, y: CGFloat) throws -> (Int, Int, Int) {
-        let view = try #require(drawn.window.contentView)
-        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: image)
+        let (view, image) = try picture(of: drawn)
         let scale = CGFloat(image.pixelsWide) / view.bounds.width
         let c = try #require(
             image.colorAt(x: Int(x * scale), y: Int((view.bounds.height - y) * scale))?.usingColorSpace(.sRGB))
@@ -34,24 +52,29 @@ import Testing
         let model = MeetingsPageTests().page([MeetingsPageTests.meeting("Made-up listed one")])
         let drawn = try await MeetingsPageTests().drawn(model)
         defer { drawn.close() }
-        let before = try await y(of: "Made-up listed one", in: drawn)
+        // The header says the name too; the list is the narrow column on the left.
+        let before = try await y(of: "Made-up listed one", in: drawn, leftOf: 220)
         model.library.live = LiveMeeting(isRecording: true, elapsed: 5, me: [], them: [], notice: nil)
         try await drawn.read(until: "Stop meeting")
-        let after = try await y(of: "Made-up listed one", in: drawn)
+        let after = try await y(of: "Made-up listed one", in: drawn, leftOf: 220)
         #expect(abs(after - before) < 1, "\(before) \(after)")
     }
 
-    /// Nothing under the title moves when renaming starts.
+    /// Nothing under the title moves when renaming starts: under the title's row not one pixel changes.
     @Test func nothingMovesWhenRenamingStarts() async throws {
         let meeting = MeetingsPageTests.meeting()
         let model = MeetingsPageTests().page([meeting])
         let drawn = try await MeetingsPageTests().drawn(model)
         defer { drawn.close() }
-        let (line, text) = (try await y(of: "2 min", in: drawn), try await y(of: "Sounds good", in: drawn))
+        // The list says "2 min" too; only the header's line begins "Today at". From just above it to the bottom.
+        let top = try await y(of: "Today at", in: drawn) + 8
+        let before = try rows(of: drawn, below: top)
         model.askToRename(meeting)
         try await drawn.read(untilGone: "Copy")
-        let (line2, text2) = (try await y(of: "2 min", in: drawn), try await y(of: "Sounds good", in: drawn))
-        #expect(abs(line2 - line) < 1 && abs(text2 - text) < 1, "\(line) \(line2), \(text) \(text2)")
+        try await drawn.settle()
+        let after = try rows(of: drawn, below: top)
+        let changed = before.indices.filter { before[$0] != after[$0] }
+        #expect(changed.isEmpty, "\(changed.count) rows of pixels changed, the first \(changed.first ?? 0) under the top")
     }
 
     /// The field is 330 wide, its words 12 inside, with the tick and the cross beside it.

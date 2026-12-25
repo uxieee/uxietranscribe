@@ -65,6 +65,8 @@ enum FileRow {
     let copier: Copier
     @ObservationIgnored private let actions: FileActions
     /// The one picked in the list, or nil to follow the newest.
+    /// The file whose text the question on screen is about.
+    var deleting: UUID?
     private(set) var chosen: UUID?
     private(set) var message: String?
     /// A drag is over the page.
@@ -83,15 +85,70 @@ enum FileRow {
         pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
 
-    init(library: Library, actions: FileActions, copier: Copier = Copier(), dragged: @escaping @MainActor () -> [URL] = { FilesModel.files(on: NSPasteboard(name: .drag)) }) {
+    private let settings: SettingsStore?
+    /// Where the choice is kept without a settings store.
+    private var timesHere = false
+
+    init(
+        library: Library, actions: FileActions, copier: Copier = Copier(), settings: SettingsStore? = nil,
+        dragged: @escaping @MainActor () -> [URL] = { FilesModel.files(on: NSPasteboard(name: .drag)) }
+    ) {
+        self.settings = settings
         self.dragged = dragged
         self.library = library
         self.actions = actions
         self.copier = copier
     }
 
+    /// The times of the lines, on the page and in what is copied and saved. Remembered for files.
+    var showsTimes: Bool {
+        get { settings?.value.fileTimes ?? timesHere }
+        set { if let settings { settings.value.fileTimes = newValue } else { timesHere = newValue } }
+    }
+
+    /// The question's answer: the file it was asked about, whatever has arrived or finished meanwhile.
+    func delete() {
+        guard let id = deleting else { return }
+        deleting = nil
+        remove(id)
+    }
+
+    private func remove(_ id: UUID) {
+        // The one below takes its place, or the one above.
+        if shown?.id == id, let i = library.files.firstIndex(where: { $0.id == id }) {
+            let others = library.files
+            chosen = i + 1 < others.count ? others[i + 1].id : i > 0 ? others[i - 1].id : nil
+        }
+        actions.delete(id)
+    }
+
+    /// What Copy and Save write: what is on the page.
+    func words(of file: FileText) -> String { Transcript.file(file, times: showsTimes) }
+
+    /// The page shows times only for a file that has them.
+    func timed(_ file: FileText) -> Bool { showsTimes && Transcript.hasTimes(file) }
+
+    /// Each paragraph as it stands on the page: one piece, or with the times on each stretch of a long one.
+    /// Made again only when the text or the setting changes.
+    func parts(_ file: FileText, timed: Bool) -> [[(start: Double, text: String)]] {
+        if let made, made.timed == timed, made.paragraphs == file.paragraphs { return made.parts }
+        let parts = file.paragraphs.map { paragraph in
+            timed
+                ? Transcript.lines(paragraph).map { (start: $0.start, text: $0.text) }
+                : [(start: paragraph.start, text: paragraph.text)]
+        }
+        made = (file.paragraphs, timed, parts)
+        partsMade += 1
+        return parts
+    }
+
+    @ObservationIgnored private var made: (paragraphs: [Paragraph], timed: Bool, parts: [[(start: Double, text: String)]])?
+    /// How often they were worked out.
+    @ObservationIgnored private(set) var partsMade = 0
+
     /// The page was opened.
     func open() {
+        deleting = nil
         renaming = nil
         message = nil
     }
@@ -158,14 +215,9 @@ enum FileRow {
         switch action {
         case .cancel: actions.cancel(file.id)
         case .retry: actions.retry(file.id)
-        case .delete:
-            // The one below takes its place, or the one above.
-            if shown?.id == file.id, let i = library.files.firstIndex(where: { $0.id == file.id }) {
-                let others = library.files
-                chosen = i + 1 < others.count ? others[i + 1].id : i > 0 ? others[i - 1].id : nil
-            }
-            actions.delete(file.id)
-        case .copy: copier.copy(file.text, id: file.id)
+        // A text is asked about first: the button lies where the next file's one comes to lie.
+        case .delete: if file.text.isEmpty { remove(file.id) } else { deleting = file.id }
+        case .copy: copier.copy(words(of: file), id: file.id)
         case .save: askWhereToSave(file)
         }
     }
@@ -196,7 +248,7 @@ enum FileRow {
         panel.nameFieldStringValue = Self.suggestedName(file)
         panel.allowedContentTypes = [.plainText]
         present(panel) { [weak self] in
-            if let url = panel.url { self?.save(file.text, to: url) }
+            if let self, let url = panel.url { save(words(of: file), to: url) }
         }
     }
 
@@ -375,6 +427,10 @@ struct FilesPage: View {
                 .help("Find speakers")
             }
             ForEach(FileRow.buttons(file.state, hasText: !file.text.isEmpty).filter { $0 != .retry }, id: \.self) { action in
+                // No control that would do nothing: a file from before times were kept has none.
+                if action == .copy, Transcript.hasTimes(file) {
+                    TimesSwitch(isOn: Binding(get: { model.showsTimes }, set: { model.showsTimes = $0 }))
+                }
                 Button { model.press(action, on: file) } label: {
                     switch action {
                     case .copy:
@@ -444,41 +500,63 @@ struct FilesPage: View {
 
     /// The words, with who says them once that is known. Selectable, and copied as plain text.
     @ViewBuilder private func text(_ file: FileText) -> some View {
-        if file.paragraphs.contains(where: { $0.speaker != nil }) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(file.paragraphs.enumerated()), id: \.offset) { index, paragraph in
-                    let voice = paragraph.speaker.map {
-                        SpeechLine.voice(.them, speaker: $0, names: file.speakers)
-                    }
-                    let speaker = speakers?.isShown == true ? paragraph.speaker : nil
-                    let known = speaker.flatMap { file.speakers[$0] }
-                    let line = speaker.map { SpeakersModel.Naming(recording: file.id, speaker: $0, start: paragraph.start) }
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .firstTextBaseline, spacing: 14) {
-                            if let line, let voice, let speakers {
-                                SpeakerNameButton(
-                                    name: voice.name, colour: voice.colour, known: known, line: line, speakers: speakers)
-                            } else {
-                                Text(voice?.name ?? "").fontWeight(.semibold).foregroundStyle(voice?.colour ?? .ink)
-                                    .frame(width: 78, alignment: .leading)
-                            }
-                            SelectableText(text: paragraph.text, onDelete: { model.press(.delete, on: file) })
-                                .alignmentGuide(.firstTextBaseline) { _ in SelectableText.firstBaseline }
-                        }
-                        // A guess is asked about once, on its first paragraph.
-                        if let line, let speakers, let known, known.isGuess,
-                            file.paragraphs.firstIndex(where: { $0.speaker == line.speaker }) == index
-                        {
-                            ConfirmGuess(guess: known, line: line, speakers: speakers).padding(.leading, 92)
-                        }
-                    }
-                    .padding(.vertical, 10)
-                    .overlay(alignment: .top) { if index > 0 { Color.line.opacity(0.6).frame(height: 1) } }
-                }
-            }
+        let timed = model.timed(file)
+        if timed || file.paragraphs.contains(where: { $0.speaker != nil }) {
+            // Times off and on again makes the pieces anew, as another file does: with nothing selected.
+            OwnSelection { pieces(file, timed: timed, selection: $0) }.id(timed)
         } else {
             SelectableText(text: file.text, onDelete: { model.press(.delete, on: file) })
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func pieces(_ file: FileText, timed: Bool, selection: SelectableText.Selection) -> some View {
+        let isNamed = file.paragraphs.contains { $0.speaker != nil }
+        // Select All in one piece takes them all, and Copy then writes the whole text.
+        let all = timed ? SelectableText.All(selection: selection) { model.press(.copy, on: file) } : nil
+        let lines = model.parts(file, timed: timed)
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(file.paragraphs.enumerated()), id: \.offset) { index, paragraph in
+                let voice = paragraph.speaker.map {
+                    SpeechLine.voice(.them, speaker: $0, names: file.speakers)
+                }
+                let speaker = speakers?.isShown == true ? paragraph.speaker : nil
+                let known = speaker.flatMap { file.speakers[$0] }
+                let line = speaker.map { SpeakersModel.Naming(recording: file.id, speaker: $0, start: paragraph.start) }
+                let parts = lines[index]
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(parts.enumerated()), id: \.offset) { part, words in
+                        HStack(alignment: .firstTextBaseline, spacing: 14) {
+                            if part == 0, let line, let voice, let speakers {
+                                SpeakerNameButton(
+                                    name: voice.name, colour: voice.colour, known: known, line: line, speakers: speakers)
+                            } else if isNamed {
+                                Text(part == 0 ? voice?.name ?? "" : "").fontWeight(.semibold)
+                                    .foregroundStyle(voice?.colour ?? .ink)
+                                    .frame(width: 78, alignment: .leading)
+                            }
+                            SelectableText(
+                                text: words.text, onDelete: { model.press(.delete, on: file) }, all: all,
+                                isAllSelected: timed && selection.isAll
+                            )
+                            .alignmentGuide(.firstTextBaseline) { _ in SelectableText.firstBaseline }
+                            if timed {
+                                Text(MeetingText.time(words.start)).font(.number(13, .regular)).foregroundStyle(Color.sub)
+                                    .lineLimit(1)
+                                    .frame(width: (parts.last?.start ?? 0) >= 3_600 ? 60 : 40, alignment: .trailing)
+                            }
+                        }
+                    }
+                    // A guess is asked about once, on its first paragraph.
+                    if let line, let speakers, let known, known.isGuess,
+                        file.paragraphs.firstIndex(where: { $0.speaker == line.speaker }) == index
+                    {
+                        ConfirmGuess(guess: known, line: line, speakers: speakers).padding(.leading, 92)
+                    }
+                }
+                .padding(.vertical, 10)
+                .overlay(alignment: .top) { if index > 0, isNamed { Color.line.opacity(0.6).frame(height: 1) } }
+            }
         }
     }
 
@@ -488,6 +566,14 @@ struct FilesPage: View {
             .padding(.horizontal, 40)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
+
+/// A Select All lives as long as the pieces it was made in.
+private struct OwnSelection<Content: View>: View {
+    @State private var selection = SelectableText.Selection()
+    @ViewBuilder let content: (SelectableText.Selection) -> Content
+
+    var body: some View { content(selection) }
 }
 
 private extension FileText {

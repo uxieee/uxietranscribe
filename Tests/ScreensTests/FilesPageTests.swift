@@ -34,6 +34,323 @@ import Testing
         return (FilesModel(library: library, actions: actions, copier: Copier(pasteboard: pasteboard)), calls)
     }
 
+    // MARK: Deleting
+
+    @Test func aTextIsAskedAboutBeforeItGoes() {
+        let done = Self.file("a.mp3"), empty = Self.file("b.mp3", .failed("x"), text: "")
+        let (model, calls) = page([done, empty])
+        // Nothing to lose: no question.
+        model.press(.delete, on: empty)
+        #expect(calls.deleted == [empty.id])
+        #expect(model.deleting == nil)
+        model.press(.delete, on: done)
+        #expect(model.deleting == done.id)
+        #expect(calls.deleted == [empty.id])
+        model.delete()
+        #expect(calls.deleted == [empty.id, done.id])
+        #expect(model.deleting == nil)
+        model.press(.delete, on: done)
+        model.open()
+        #expect(model.deleting == nil, "the question isn't kept for the next visit")
+    }
+
+    @Test func theQuestionDeletesTheFileItWasAskedAbout() {
+        let files = ["a.mp3", "b.mp3"].map { Self.file($0) }
+        let (model, calls) = page(files)
+        model.press(.delete, on: files[0])
+        model.library.files.insert(Self.file("new.mp3", .working(0.5), text: ""), at: 0)
+        model.library.files[2].state = .done
+        model.delete()
+        #expect(calls.deleted == [files[0].id])
+    }
+
+    /// The app's window on Files, far off the screen. What is deleted or cancelled leaves the list, as in the app.
+    private final class Removed {
+        var deleted: [UUID] = []
+        var cancelled: [UUID] = []
+        var gone: (UUID) -> Void = { _ in }
+    }
+
+    private func window(_ files: [FileText]) async throws -> (MainWindow, Drawn, Removed, () -> Void) {
+        let (settings, clean) = try PagesTests.settings()
+        let data = FileManager.default.temporaryDirectory.appending(path: "uxie-delete-\(UUID().uuidString)")
+        let removed = Removed()
+        let main = MainWindow(
+            model: AppModel(), store: nil, models: .init(root: data), settings: settings, microphones: { [] },
+            pages: Set(Page.allCases),
+            files: FileActions(
+                cancel: { removed.cancelled.append($0); removed.gone($0) },
+                delete: { removed.deleted.append($0); removed.gone($0) }))
+        removed.gone = { [weak main] id in main?.files.library.files.removeAll { $0.id == id } }
+        main.files.library.files = files
+        main.place.page = .files
+        main.window.setContentSize(CGSize(width: 1_080, height: 700))
+        let drawn = Drawn(main.window)
+        try await drawn.read(until: files[0].title)
+        try await drawn.settle()
+        return (main, drawn, removed, { drawn.close(); clean() })
+    }
+
+    /// The first click on a word, and a second of the same double click on the spot, a moment later.
+    private func doubleClick(_ drawn: Drawn, _ words: String, apart: Int) async throws -> Duration {
+        let spot = try #require(drawn.lines.first { $0.text.contains(words) }, "\(drawn.lines.map(\.text))").at
+        let began = ContinuousClock.now
+        try drawn.click(at: spot)
+        try await Task.sleep(for: .milliseconds(apart))
+        let after = ContinuousClock.now - began
+        try drawn.click(at: spot, count: 2)
+        try await Task.sleep(for: .milliseconds(300))
+        return after
+    }
+
+    @Test(.keyWindow, arguments: [80, 150, 250, 450]) func aDoubleClickOnDeleteDeletesNoText(apart: Int) async throws {
+        let files = ["a.mp3", "b.mp3", "c.mp3"].map { Self.file($0, text: "Made-up words.") }
+        let (main, drawn, removed, done) = try await window(files)
+        defer { done() }
+        let after = try await doubleClick(drawn, "Delete", apart: apart)
+        #expect(removed.deleted.isEmpty)
+        #expect(main.files.library.files.count == 3)
+        // On a busy Mac the second click can come too late to be one of a double click.
+        if after < Question.deaf { #expect(main.files.deleting == files[0].id, "the question is still there") }
+    }
+
+    @Test(.keyWindow, arguments: [80, 250, 450]) func aDoubleClickOnCancelDeletesNoText(apart: Int) async throws {
+        var files = ["b.mp3", "c.mp3"].map { Self.file($0, text: "Made-up words.") }
+        files.insert(Self.file("a.mp3", .waiting, text: ""), at: 0)
+        let (main, drawn, removed, done) = try await window(files)
+        defer { done() }
+        _ = try await doubleClick(drawn, "Cancel", apart: apart)
+        #expect(removed.cancelled == [files[0].id])
+        #expect(removed.deleted.isEmpty)
+        #expect(main.files.library.files.map(\.id) == [files[1].id, files[2].id])
+    }
+
+    @Test(.keyWindow) func theQuestionsOwnDeleteTakesOneTextAndCancelTakesNone() async throws {
+        let files = ["a.mp3", "b.mp3"].map { Self.file($0, text: "Made-up words.") }
+        let (main, drawn, removed, done) = try await window(files)
+        defer { done() }
+        try drawn.click("Delete")
+        try await drawn.read(until: "Delete this text?")
+        try await drawn.settle()
+        #expect(drawn.shows("Your file stays where it is."), "\(drawn.lines.map(\.text))")
+        try drawn.click("Cancel")
+        try await drawn.read(untilGone: "Delete this text?")
+        #expect(removed.deleted.isEmpty)
+        try await drawn.settle()
+        try drawn.click("Delete")
+        try await drawn.read(until: "Delete this text?")
+        try await drawn.settle()
+        // The red answer, under the question's line, clicked twice.
+        let answer = try #require(drawn.lines.first { $0.text == "Delete" }, "\(drawn.lines.map(\.text))").at
+        try drawn.click(at: answer)
+        try await Task.sleep(for: .milliseconds(150))
+        try drawn.click(at: answer, count: 2)
+        await eventually { removed.deleted == [files[0].id] }
+        #expect(removed.deleted == [files[0].id])
+        #expect(main.files.library.files.map(\.id) == [files[1].id])
+    }
+
+    // MARK: Times
+
+    /// A file whose times were kept, with a second time in its first paragraph; `speakers` names who talks.
+    static func timedFile(speakers: Bool = false) -> FileText {
+        var file = Self.file(text: "The first point is the price. The second one is the date.\n\nThen we stop here.")
+        file.paragraphs = [
+            Paragraph(
+                start: 0, speaker: speakers ? 1 : nil, text: "The first point is the price. The second one is the date.",
+                marks: [TimeMark(word: 6, time: 31)]),
+            Paragraph(start: 64, speaker: speakers ? 2 : nil, text: "Then we stop here."),
+        ]
+        return file
+    }
+
+    private func shown(_ model: FilesModel) async throws -> (Drawn, () -> Void) {
+        let (store, clean) = try PagesTests.settings()
+        let drawn = Drawn(FilesPage(model: model, settings: store), width: 792, height: 690)
+        try await drawn.read()
+        try await drawn.settle()
+        return (drawn, { drawn.close(); clean() })
+    }
+
+    @Test func timesAreOffForFilesAndKept() {
+        let defaults = MemoryDefaults(), store = SettingsStore(defaults: defaults)
+        let model = FilesModel(library: Library(), actions: FileActions(), settings: store)
+        #expect(!model.showsTimes)
+        model.showsTimes = true
+        // As after a restart: the settings are read anew.
+        let again = SettingsStore(defaults: defaults)
+        #expect(FilesModel(library: Library(), actions: FileActions(), settings: again).showsTimes)
+        #expect(again.value.fileTimes && again.value.meetingTimes)
+    }
+
+    @Test(arguments: [(true, false), (false, false), (true, true), (false, true)])
+    func aFilesPageCopyAndSaveFollowTimes(times: Bool, speakers: Bool) async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let file = Self.timedFile(speakers: speakers)
+        let (model, _) = page([file], pasteboard: pasteboard)
+        model.showsTimes = times
+        let (drawn, done) = try await shown(model)
+        defer { done() }
+        VoiceOver.on()
+        defer { VoiceOver.off() }
+        try await drawn.read()
+        #expect(MeetingsPageTests.timesSwitch(drawn) == (times ? "On" : "Off"))
+        #expect(drawn.shows("0:31") == times, "\(drawn.lines.map(\.text))")
+        #expect(drawn.shows("1:04") == times)
+        #expect(drawn.shows("Speaker 2") == speakers)
+        model.press(.copy, on: file)
+        #expect(pasteboard.string(forType: .string) == Transcript.file(file, times: times))
+        #expect(model.words(of: file) == Transcript.file(file, times: times))
+        // With times off and nobody named, the text is what it always was.
+        if !times, !speakers { #expect(model.words(of: file) == file.text) }
+    }
+
+    /// Written before times were kept: nothing to switch, and copied as it was.
+    @Test func anOlderFileHasNoTimesControl() async throws {
+        var old = Self.file(text: "Made-up words from before.")
+        old.paragraphs = [Paragraph(start: 0, speaker: 1, text: "Made-up words from before.", marks: nil)]
+        for file in [Self.file(text: "Made-up words from before."), old] {
+            let (model, _) = page([file])
+            model.showsTimes = true
+            let (drawn, done) = try await shown(model)
+            defer { done() }
+            VoiceOver.on()
+            defer { VoiceOver.off() }
+            try await drawn.read()
+            #expect(MeetingsPageTests.timesSwitch(drawn) == nil)
+            #expect(!drawn.shows("0:00"))
+            #expect(model.words(of: file) == file.text)
+        }
+    }
+
+    /// With the text in lines, Select All in one takes them all and Copy writes the whole with its times.
+    @Test func selectAllAndCopyTakeTheWholeTextWithItsTimes() async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let file = Self.timedFile()
+        let (model, _) = page([file], pasteboard: pasteboard)
+        model.showsTimes = true
+        let (drawn, done) = try await shown(model)
+        defer { done() }
+        let pieces = drawn.find(MenuTextView.self)
+        #expect(pieces.count == 3)
+        let first = try #require(pieces.first)
+        first.selectAll(nil)
+        await eventually { drawn.find(MenuTextView.self).allSatisfy { $0.selectedRange().length == $0.string.utf16.count } }
+        #expect(drawn.find(MenuTextView.self).allSatisfy { $0.selectedRange().length == $0.string.utf16.count })
+        first.copy(nil)
+        #expect(pasteboard.string(forType: .string) == Transcript.file(file, times: true))
+    }
+
+    /// What is selected on the page, piece by piece.
+    private func selected(_ drawn: Drawn) -> [Int] { drawn.find(MenuTextView.self).map { $0.selectedRange().length } }
+
+    /// Select All in one piece, and wait until every piece has it.
+    private func selectAll(_ drawn: Drawn) async throws {
+        try #require(drawn.find(MenuTextView.self).first).selectAll(nil)
+        await eventually { self.selected(drawn).allSatisfy { $0 > 0 } }
+        #expect(selected(drawn).allSatisfy { $0 > 0 })
+    }
+
+    /// A selection belongs to the text it was made in.
+    @Test func selectAllDoesntOutliveItsText() async throws {
+        let files = ["a.mp3", "b.mp3"].map { name in
+            var file = Self.timedFile()
+            file = FileText(
+                id: UUID(), url: URL(filePath: "/Made Up/\(name)"), addedAt: Date(), state: .done, text: file.text,
+                paragraphs: file.paragraphs)
+            return file
+        }
+        let (model, _) = page(files)
+        model.showsTimes = true
+        let (drawn, done) = try await shown(model)
+        defer { done() }
+        func settled() async throws { try await drawn.settle() }
+
+        // A file added here arrives and is the one on show.
+        try await selectAll(drawn)
+        var new = Self.timedFile()
+        new = FileText(
+            id: UUID(), url: URL(filePath: "/Made Up/new.mp3"), addedAt: Date(), state: .done, text: new.text,
+            paragraphs: new.paragraphs)
+        #expect(model.add([new.url]))
+        model.library.files.insert(new, at: 0)
+        try await settled()
+        #expect(model.shown?.id == new.id)
+        #expect(selected(drawn) == [0, 0, 0], "a file that was added")
+        // Another file picked in the list, and back again.
+        model.select(files[0].id)
+        try await settled()
+        try await selectAll(drawn)
+        model.select(files[1].id)
+        try await settled()
+        #expect(selected(drawn) == [0, 0, 0], "the next file")
+        model.select(files[0].id)
+        try await settled()
+        #expect(selected(drawn) == [0, 0, 0], "and back")
+        // Times off and on again.
+        try await selectAll(drawn)
+        model.showsTimes = false
+        try await settled()
+        #expect(selected(drawn) == [0], "one piece")
+        model.showsTimes = true
+        try await settled()
+        #expect(selected(drawn) == [0, 0, 0], "times on again")
+    }
+
+    /// Nor the page: left and come back to, nothing is selected.
+    @Test(.keyWindow) func selectAllDoesntOutliveThePage() async throws {
+        let (main, drawn, _, done) = try await window([Self.timedFile()])
+        defer { done() }
+        main.files.showsTimes = true
+        try await drawn.settle()
+        try await selectAll(drawn)
+        main.place.page = .meetings
+        try await drawn.read(untilGone: "Then we stop here")
+        main.place.page = .files
+        try await drawn.read(until: "Then we stop here")
+        try await drawn.settle()
+        #expect(selected(drawn) == [0, 0, 0])
+    }
+
+    /// A long file's words are split once, not again when the page is drawn anew.
+    @Test func theLinesOfAFileAreMadeOnce() async throws {
+        var file = Self.file("long.mp3", text: "Made-up words of a long talk.")
+        file.paragraphs = (0..<400).map { n in
+            Paragraph(
+                start: Double(n) * 20, speaker: nil, text: "Made-up words of part \(n), and then some more of it.",
+                marks: [TimeMark(word: 5, time: Double(n) * 20 + 10)])
+        }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let (model, _) = page([file], pasteboard: pasteboard)
+        model.showsTimes = true
+        let (drawn, done) = try await shown(model)
+        defer { done() }
+        #expect(model.partsMade == 1)
+        try #require(drawn.find(MenuTextView.self).first).selectAll(nil)
+        model.press(.copy, on: file)
+        try await drawn.settle()
+        #expect(model.partsMade == 1)
+        // With the times off the page is one piece, and on again they are as they were.
+        model.showsTimes = false
+        try await drawn.settle()
+        model.showsTimes = true
+        try await drawn.settle()
+        #expect(model.partsMade == 1)
+        model.library.files[0].paragraphs.removeLast()
+        try await drawn.settle()
+        #expect(model.partsMade == 2, "a new text makes them again")
+    }
+
+    @Test func withTimesOffTheTextIsOnePiece() async throws {
+        let (model, _) = page([Self.timedFile()])
+        let (drawn, done) = try await shown(model)
+        defer { done() }
+        #expect(drawn.find(MenuTextView.self).map(\.string) == [Self.timedFile().text])
+    }
+
     @Test func everyStateHasItsButtons() {
         #expect(FileRow.buttons(.waiting) == [.cancel])
         #expect(FileRow.buttons(.working(0.4)) == [.cancel])
@@ -51,6 +368,7 @@ import Testing
         model.press(.cancel, on: one)
         model.press(.retry, on: one)
         model.press(.delete, on: one)
+        model.delete()
         model.press(.copy, on: one)
         #expect(calls.cancelled == [one.id])
         #expect(calls.retried == [one.id])
@@ -169,10 +487,12 @@ import Testing
         let (model, _) = page(files)
         model.select(files[1].id)
         model.press(.delete, on: files[1])
+        model.delete()
         model.library.files.remove(at: 1)
         #expect(model.shown?.id == files[2].id)
         // The last one: the one above.
         model.press(.delete, on: files[2])
+        model.delete()
         model.library.files.removeLast()
         #expect(model.shown?.id == files[0].id)
     }
@@ -208,7 +528,8 @@ import Testing
         #expect(text.string == "Made-up words")
         #expect(!text.isRichText)
         text.onDelete()
-        #expect(calls.deleted == [done.id])
+        #expect(model.deleting == done.id)
+        #expect(calls.deleted.isEmpty)
     }
 
     /// A long text with paragraphs, at several window widths: the view is tall enough for its last line.

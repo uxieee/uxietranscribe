@@ -84,7 +84,8 @@ import Storage
     }
 
     private static let rules = SpeakerRules(
-        turns: Transcript.turns, paragraphs: Speakers.assign, fileText: Transcript.paragraphs,
+        turns: Transcript.turns, paragraphs: Speakers.assign, timed: Transcript.timedParagraphs,
+        fileText: Transcript.paragraphs,
         recognise: Speakers.recognise, learn: Speakers.learn, unlearn: Speakers.unlearn,
         spansToLearn: Speakers.spansToLearn, carry: Speakers.carry,
         isSameVoice: { voice, person in

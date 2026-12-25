@@ -164,6 +164,19 @@ import Testing
         #expect(try !JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(off)).checkForUpdates)
     }
 
+    @Test func timesAreOnForMeetingsAndOffForFilesUntilSwitched() throws {
+        let new = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(new.meetingTimes && !new.fileTimes)
+        var switched = AppSettings()
+        switched.meetingTimes = false
+        switched.fileTimes = true
+        let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(switched))
+        #expect(!back.meetingTimes && back.fileTimes)
+        // One that can't be read loses only itself.
+        let odd = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"meetingTimes":7,"fileTimes":true}"#.utf8))
+        #expect(odd.meetingTimes && odd.fileTimes)
+    }
+
     @Test func settingsComeBackAsTheyWereSaved() throws {
         var saved = kept
         saved.model = .phonon2

@@ -54,11 +54,15 @@ struct Question: View {
     let yes: @MainActor () -> Void
     let no: @MainActor () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shownAt: ContinuousClock.Instant?
+
+    /// The second click of a double click lands beside the card, and is no answer.
+    static var deaf: Duration { .milliseconds(500) }
 
     var body: some View {
         ZStack {
             // A button, not a tap: in the strip where the window's title bar lies, only a button gets the click.
-            Button { no() } label: { Color.ink.opacity(0.24).contentShape(.rect) }
+            Button { if let shownAt, ContinuousClock.now - shownAt >= Self.deaf { no() } } label: { Color.ink.opacity(0.24).contentShape(.rect) }
                 .buttonStyle(Veil())
                 .focusable(false)
                 .accessibilityHidden(true)
@@ -89,6 +93,7 @@ struct Question: View {
             }
             .accessibilityAddTraits(.isModal)
         }
+        .onAppear { shownAt = .now }
     }
 }
 

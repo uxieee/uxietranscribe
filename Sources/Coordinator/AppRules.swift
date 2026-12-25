@@ -1,4 +1,5 @@
 import Contracts
+import Foundation
 import Platform
 
 /// Carries out settings: all of them at launch, then only what changed. That is why nothing needs a relaunch.
@@ -9,12 +10,14 @@ import Platform
     private let pill: () -> Void
     private let openAtLogin: (Bool) -> Void
     private let model: (ModelID) -> Void
+    private let screen: (Bool) -> Void
     private var applied: AppSettings?
 
     public init(
         shortcut: @escaping (Shortcut, RecordingMode) -> Void, microphone: @escaping (String?) -> Void,
         placement: @escaping (PillPlacement) -> Void, pill: @escaping () -> Void,
-        openAtLogin: @escaping (Bool) -> Void, model: @escaping (ModelID) -> Void
+        openAtLogin: @escaping (Bool) -> Void, model: @escaping (ModelID) -> Void,
+        screen: @escaping (Bool) -> Void = { _ in }
     ) {
         self.shortcut = shortcut
         self.microphone = microphone
@@ -22,6 +25,7 @@ import Platform
         self.pill = pill
         self.openAtLogin = openAtLogin
         self.model = model
+        self.screen = screen
     }
 
     public func apply(_ new: AppSettings) {
@@ -33,6 +37,8 @@ import Platform
         if old?.pillAlwaysVisible != new.pillAlwaysVisible { pill() }
         if old?.openAtLogin != new.openAtLogin { openAtLogin(new.openAtLogin) }
         if old?.model != new.model { model(new.model) }
+        // Flipped by hand: a switch that is on at launch asks and changes nothing.
+        if let old, old.recordScreen != new.recordScreen { screen(new.recordScreen) }
     }
 }
 
@@ -152,5 +158,36 @@ public enum ShortcutGate {
         if hasModel, microphoneAllowed { return .act }
         // Setup asks for a key press before the model is there, and that must not start a dictation.
         return isSetupOpen ? .ignore : .openSetup
+    }
+}
+
+/// What the app knows about seeing the screen, and the only place that asks macOS for it.
+@MainActor public final class ScreenAsking {
+    public enum Access: Sendable { case unknown, allowed, refused }
+
+    private static let key = "askedForScreen"
+    private let canSee: () -> Bool
+    private let ask: () -> Void
+    private let defaults: UserDefaults
+    private var askedNow = false
+
+    /// `canSee` is asked without macOS putting up anything; `ask` puts up its question, the first time only.
+    public init(canSee: @escaping () -> Bool, ask: @escaping () -> Void, defaults: UserDefaults) {
+        self.canSee = canSee
+        self.ask = ask
+        self.defaults = defaults
+    }
+
+    /// The switch was turned on. After a refusal macOS shows nothing, and it isn't asked twice in one run.
+    public func switchedOn() {
+        guard !canSee(), !askedNow else { return }
+        askedNow = true
+        defaults.set(true, forKey: Self.key)
+        ask()
+    }
+
+    public var access: Access {
+        if canSee() { return .allowed }
+        return askedNow || defaults.bool(forKey: Self.key) ? .refused : .unknown
     }
 }

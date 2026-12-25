@@ -119,7 +119,7 @@ struct SettingsPage: View {
                 Pick(title: Self.titles[6], value: $settings.value.pillPlacement, options: [(.top, "Top"), (.bottom, "Bottom")])
             }
         case .meetings:
-            SettingRow(title: "Record the screen in meetings", note: "The picture is kept with the sound, on this Mac", first: true) {
+            SettingRow(title: "Record the screen in meetings", note: Self.screenNote, first: true) {
                 Toggle("Record the screen in meetings", isOn: $settings.value.recordScreen)
                     .toggleStyle(SwitchStyle()).labelsHidden()
             }
@@ -152,7 +152,7 @@ struct SettingsPage: View {
         switch screenAccess() {
         case .refused:
             MessageLine(
-                text: "macOS is not allowing it yet.", icon: "macwindow",
+                text: Self.screenRefused, icon: "macwindow",
                 action: ("Turn it on", { openScreenSettings() }))
         case .needsRestart:
             MessageLine(text: "Quit and open uxietranscribe again to record the screen.", icon: "arrow.clockwise")
@@ -160,6 +160,12 @@ struct SettingsPage: View {
             EmptyView()
         }
     }
+
+    /// What is filmed and the room it takes. The README says the rest.
+    static let screenNote =
+        "Films the screen your pointer is on when the meeting starts, with everything on it. Ask the others first. "
+        + "Up to 1\u{a0}GB an hour."
+    static let screenRefused = "macOS isn't allowing it yet"
 
     /// The chosen microphone stays in the list when it is unplugged, so the choice isn't lost. One with its
     /// name stands in for it: another USB port gives it another identifier, and the app records from it.

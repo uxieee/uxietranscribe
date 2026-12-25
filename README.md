@@ -28,6 +28,8 @@ Click **Record meeting** and just listen. No bot joins your call, and nobody has
 
 Missed something? Click the line and jump straight to that moment in the recording.
 
+Slides worth keeping? Turn on **Record the screen in meetings** under Settings, Meetings, and what was on your screen plays along with the conversation. Everything on that display is recorded, so ask the others first.
+
 ![A meeting's text, and clicking a line to jump to that moment](assets/meeting.gif)
 
 ## Know who said what
@@ -42,7 +44,7 @@ Turn it on under Settings, Speakers.
 
 ## Read it instead of listening to it
 
-A voice note. An interview. That hour-long video you don't want to sit through. Drop the file in and get the text, ready to copy or save.
+A voice note. An interview. That hour-long video you don't want to sit through. Drop the file in and get the text, ready to copy or save. Want to know when something was said? Turn on **Times**. It works on meetings too.
 
 ![A file dropped on the page and its text](assets/files.gif)
 
@@ -75,7 +77,6 @@ Setup walks you through the rest. Then press **fn** and say something.
 - The app sits in the menu bar at the top of the screen. It starts when you log in; you can turn that off under Settings, App.
 - In Settings you can change the key, or switch to holding it while you talk.
 - The switch for who said what is called **Tell speakers apart**. Turning it on downloads 22 MB once.
-- The app does not paste into a password field. The text stays in your history and on the clipboard.
 - The **Open Anyway** button is there for about an hour after macOS stops the app, and asks for your Mac password.
 - Keep someone's voice under a name only if they are fine with it.
 
@@ -84,6 +85,7 @@ Setup walks you through the rest. Then press **fn** and say something.
 - **Microphone**: to hear you while you dictate or record a meeting.
 - **System & App Protection Override** (called Accessibility on older macOS): to notice your shortcut key and to paste the text. macOS shows a strong warning, because this permission lets an app control your Mac. Choose full access, then relaunch the app when it asks.
 - **The Mac's sound**: asked the first time you record a meeting, to record the other people in the call.
+- **Screen recording**: asked only if you turn on **Record the screen in meetings**. macOS lists it under Screen & System Audio Recording.
 
 ## What it stores, and where
 
@@ -92,11 +94,12 @@ Everything is in your Library folder, under `Application Support/uxietranscribe`
 - **Dictations**: the text of your last 5 only. Older ones are deleted. The sound of a dictation is never saved.
 - **Totals**: how many words and minutes you have dictated, without any text.
 - **Meetings**: the sound and the text, until you delete the meeting. Deleting removes both from your Mac. The sound is in the `Meetings` folder.
+- **Screen recordings**: none unless you turn them on. Then every meeting you record also keeps a video, without sound, of the display your pointer was on when it started. Everything on that display is in it, notifications and other people included, but not this app's own windows. While you dictate, the picture stands still, but what you wrote is in the video if it's still on your screen afterwards. The video lies with the meeting in the `Meetings` folder and stays until you delete the meeting. **Copy** and **Save** give you the text, not the video. An hour takes about half a gigabyte, at most about 1 GB.
 - **Files**: the text, the name and where the file is. The app does not copy or change your file.
 - **Names and voices**: if you name a speaker and leave **Remember voices** on, the app keeps the name and numbers that describe the voice, not the sound, in the `People` folder. You can forget people under Settings, Speakers.
 - **Speech models**: in the `Models` folder.
 
-If you use Time Machine, its backups include your texts and file names, with the names you gave speakers in them, but not the sound of meetings or the saved voices. A text you deleted can still be in an older backup.
+If you use Time Machine, its backups include your texts and file names, with the names you gave speakers in them, but not the sound or screen recordings of meetings, or the saved voices. A text you deleted can still be in an older backup.
 
 Your settings are kept by macOS under `com.xanderroque.uxietranscribe`.
 

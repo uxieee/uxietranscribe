@@ -123,6 +123,59 @@ struct LongLiveTests {
         }
     }
 
+    /// Real public recordings one after another: the times kept for a long file are those of its words.
+    /// UXIE_CLIPS is a folder of wav recordings whose names start with a digit.
+    @Test(.enabled(if: environment["UXIE_LONG"] == "times"))
+    func theKeptTimesOfALongFileAreRight() async throws {
+        let engine = try await loaded(.ultra)
+        let folder = URL(filePath: environment["UXIE_CLIPS"]!)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .filter { $0.first?.isNumber == true && $0.hasSuffix(".wav") }.sorted()
+        var clips: [(sound: [Float], words: [TimedWord])] = []
+        for name in names {
+            let reader = try await MediaReader(url: folder.appendingPathComponent(name))
+            var sound: [Float] = []
+            while let part = try await reader.next() { sound += part }
+            clips.append((sound, try await engine.transcribeTimed(sound, reuse: nil)))
+        }
+        // Ten minutes, mostly without a pause long enough to end a paragraph.
+        var sound: [Float] = []
+        var expected: [TimedWord] = []
+        var turn = 0
+        while sound.count < 600 * 16_000 {
+            let clip = clips[turn % clips.count], offset = Double(sound.count) / 16_000
+            expected += clip.words.map { TimedWord(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
+            sound += clip.sound + TestSound.silence(seconds: turn % 5 == 4 ? 3 : 0.5)
+            turn += 1
+        }
+        func plain(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        /// How far a time is from the nearest place that word really is.
+        func error(_ word: String, at time: Double) -> Double {
+            expected.filter { plain($0.text) == plain(word) }.map { abs($0.start - time) }.min() ?? .infinity
+        }
+        try await withMediaFolder { folder in
+            let url = folder.appendingPathComponent("long.wav")
+            try await MediaFile.write(sound, to: url)
+            let result = try await LongTranscriber(engine: engine).transcribe(url) { _ in }
+            let paragraphs = Transcript.timedParagraphs(result.words)
+            let lines = paragraphs.flatMap { Transcript.lines($0) }
+            let errors = lines.map { error(String($0.text.prefix { $0 != " " }), at: $0.start) }
+            let right = result.words.count { error($0.text, at: $0.start) <= 1 }
+            var gaps: [Double] = []
+            for part in paragraphs {
+                let starts = Transcript.lines(part).map(\.start)
+                gaps += zip(starts, starts.dropFirst()).map { $1 - $0 }
+            }
+            print(String(
+                format: "TIMES %d clips, audio %.0f s, words %d (of %d), paragraphs %d, timed lines %d, "
+                    + "a line's time off by at most %.2f s, words within 1 s %d, between two times in a paragraph %.0f to %.0f s",
+                clips.count, result.seconds, result.words.count, expected.count, paragraphs.count, lines.count,
+                errors.max() ?? -1, right, gaps.min() ?? 0, gaps.max() ?? 0))
+            #expect(lines.count > paragraphs.count)
+            #expect(errors.allSatisfy { $0 <= 1 })
+        }
+    }
+
     private func loaded(_ id: ModelID) async throws -> Engine {
         let engine = Engine(store: ModelStore(root: models, speeds: URL(filePath: "/dev/null"), fetch: { _, _, _ in }))
         try await engine.load(id)

@@ -21,6 +21,7 @@ import Contracts
     private let isShortcutDown: () -> Bool
     private let needsLeadingSpace: (Character?) -> Bool
     private let canRead: () -> Bool
+    private let isLocked: () -> Bool
     private let newContents: (NSPasteboard, NSPasteboard.ContentsOptions) -> Void
 
     /// What to give back, and the clipboard's change count when it was taken.
@@ -38,16 +39,18 @@ import Contracts
         canPost: @escaping () -> Bool, isShortcutDown: @escaping () -> Bool,
         needsLeadingSpace: @escaping (Character?) -> Bool
     ) {
+        let screen = ScreenState.shared
         self.init(
             pasteboard: pasteboard, sendPaste: sendPaste, field: field, canPost: canPost, isShortcutDown: isShortcutDown,
             needsLeadingSpace: needsLeadingSpace, canRead: { pasteboard.accessBehavior != .alwaysDeny },
-            newContents: { $0.prepareForNewContents(with: $1) })
+            isLocked: { screen.isLocked }, newContents: { $0.prepareForNewContents(with: $1) })
     }
 
     init(
         pasteboard: NSPasteboard, sendPaste: @escaping () -> Void, field: @escaping () -> FocusedField,
         canPost: @escaping () -> Bool, isShortcutDown: @escaping () -> Bool,
         needsLeadingSpace: @escaping (Character?) -> Bool, canRead: @escaping () -> Bool,
+        isLocked: @escaping () -> Bool,
         newContents: @escaping (NSPasteboard, NSPasteboard.ContentsOptions) -> Void
     ) {
         self.pasteboard = pasteboard
@@ -57,6 +60,7 @@ import Contracts
         self.isShortcutDown = isShortcutDown
         self.needsLeadingSpace = needsLeadingSpace
         self.canRead = canRead
+        self.isLocked = isLocked
         self.newContents = newContents
     }
 
@@ -72,21 +76,25 @@ import Contracts
     public func paste(_ text: String, restore: Bool) async -> PasteResult {
         await waitForLastText()
         var target = field()
-        if target.isSecure { return copyInstead(text) }
+        if isLocked() { return keep(text, concealed: target.isSecure) }
         guard canPost() else {
             forget()
-            leave(text)
+            leave(text, concealed: target.isSecure)
             return .noPermission
         }
         if isShortcutDown() {
             while isShortcutDown() { try? await Task.sleep(for: .milliseconds(5)) }
             // The focus may have moved to another field during the wait.
             target = field()
-            if target.isSecure { return copyInstead(text) }
+            if isLocked() { return keep(text, concealed: target.isSecure) }
         }
         if restore { prepare() }
-        offer(needsLeadingSpace(target.characterBefore) ? " " + text : text)
+        // Where it is secret, the text goes in exactly as spoken.
+        offer(
+            needsLeadingSpace(target.isSecure ? nil : target.characterBefore) ? " " + text : text,
+            concealed: target.isSecure)
         offered?.staysAnyway = target.isCertainlyNoTextField
+        offered?.isSecret = target.isSecure
         offered?.spoken = text
         sendPaste()
         if !restore { original = nil }
@@ -104,16 +112,16 @@ import Contracts
         return text.isLeft ? .leftOnClipboard : .replaced
     }
 
-    /// Nothing is pasted into a password field. The text is copied, to be pasted by hand where it belongs.
-    private func copyInstead(_ text: String) -> PasteResult {
+    /// Nothing is pasted onto a locked screen. The text is copied, to be pasted by hand afterwards.
+    private func keep(_ text: String, concealed: Bool) -> PasteResult {
         forget()
-        leave(text, concealed: true)
-        return .secureField
+        leave(text, concealed: concealed)
+        return .locked
     }
 
     /// Puts the text there for good, on this Mac only, as ordinary text that a clipboard manager keeps. A concealed
-    /// one it skips; ⌘V pastes it all the same.
-    private func leave(_ text: String, concealed: Bool = false) {
+    /// one, from where secure input was on, it skips; ⌘V pastes it all the same.
+    private func leave(_ text: String, concealed: Bool) {
         newContents(pasteboard, .currentHostOnly)
         let item = NSPasteboardItem()
         item.setString(text, forType: .string)
@@ -130,9 +138,13 @@ import Contracts
     }
 
     /// Puts the text on the clipboard in a way that tells us when it is read.
-    private func offer(_ text: String) {
+    private func offer(_ text: String, concealed: Bool) {
         let offered = OfferedText(text)
-        write { $0.setDataProvider(offered, forTypes: [.string]) }
+        write {
+            $0.setDataProvider(offered, forTypes: [.string])
+            // From the start: a clipboard history must not take it before the app in front does.
+            if concealed { $0.setData(Data(), forType: Self.concealed) }
+        }
         self.offered?.isOver = true
         self.offered = offered
     }
@@ -172,7 +184,7 @@ import Contracts
         if let offered, offered.readAt == nil || offered.staysAnyway {
             // Nobody took it, or not into a text field: it stays, in place of what was there before. Without the
             // space that was for the field, as it will be pasted somewhere else.
-            leave(offered.spoken ?? offered.text)
+            leave(offered.spoken ?? offered.text, concealed: offered.isSecret)
             offered.isLeft = true
         } else if let original {
             // It may have been copied as this-Mac-only, which can't be read back, so keep it that way.
@@ -203,6 +215,8 @@ import Contracts
     var isLeft = false
     /// The field was certainly none to type into, so it is left there even when read.
     var staysAnyway = false
+    /// It was pasted where secure input was on.
+    var isSecret = false
     /// The text as spoken, without what was added for the field.
     var spoken: String?
 

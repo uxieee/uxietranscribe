@@ -599,8 +599,8 @@ private let quietSecond = [Float](repeating: 0.0005, count: 16_000)
     @Test(arguments: [
         (SpeechOutcome.failed, PasteResult.pasted, false, "Couldn't transcribe that. Please try again."),
         (.quiet, .pasted, false, "No speech heard"),
-        (said("Hello there."), .secureField, false, "Password field. Copied instead."),
-        (said("Hello there."), .secureField, true, "Copied, but not saved to History."),
+        (said("Hello there."), .locked, false, "Not pasted. Saved to History."),
+        (said("Hello there."), .locked, true, "Copied, but not saved to History."),
         (said("Hello there."), .noPermission, false, "Can't paste. Text is on the clipboard."),
     ])
     func newsAboutTheFirstShowsWhileTheSecondRecords(
@@ -777,12 +777,12 @@ private let quietSecond = [Float](repeating: 0.0005, count: 16_000)
     }
 
     // paste results
-    @Test func aPasswordFieldSavesToHistoryOnly() async {
+    @Test func aLockedScreenSavesToHistoryAndPastesNothing() async {
         let w = World(said("Hello there."))
-        w.paster.result = .secureField
+        w.paster.result = .locked
         await w.dictate()
         await w.until("saved") { w.store.all.count == 1 }
-        await w.until("message") { w.model.pill == .message("Password field. Copied instead.") }
+        await w.until("message") { w.model.pill == .message("Not pasted. Saved to History.") }
     }
 
     @Test func aMissingPermissionSaysWhereTheTextIs() async {
@@ -867,8 +867,8 @@ private let quietSecond = [Float](repeating: 0.0005, count: 16_000)
         (.pasted, .replaced, true, "Couldn't save to History."),
         (.noPermission, .read, false, "Can't paste. Text is on the clipboard."),
         (.noPermission, .read, true, "Copied, but not saved to History."),
-        (.secureField, .read, false, "Password field. Copied instead."),
-        (.secureField, .read, true, "Copied, but not saved to History."),
+        (.locked, .read, false, "Not pasted. Saved to History."),
+        (.locked, .read, true, "Copied, but not saved to History."),
     ])
     func theMessageIsTrue(result: PasteResult, outcome: PasteOutcome, saveFails: Bool, message: String) async {
         let w = World(said("Hello there."), saveFails: saveFails)
@@ -1356,10 +1356,10 @@ private let quietSecond = [Float](repeating: 0.0005, count: 16_000)
         await pasted.dictate()
         await pasted.until("pasted") { pasted.model.pill == .pasted(words: 2) }
 
-        let secure = World(said("Hello there."), saveFails: true)
-        secure.paster.result = .secureField
-        await secure.dictate()
-        await secure.until("message") { secure.model.pill == .message("Copied, but not saved to History.") }
+        let locked = World(said("Hello there."), saveFails: true)
+        locked.paster.result = .locked
+        await locked.dictate()
+        await locked.until("message") { locked.model.pill == .message("Copied, but not saved to History.") }
     }
 
     @Test func recentTextsAreRefreshedAfterSaving() async {

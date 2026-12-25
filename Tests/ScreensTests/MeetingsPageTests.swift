@@ -63,6 +63,108 @@ import Testing
         #expect(page([]).shown == nil)
     }
 
+    // MARK: Times
+
+    /// Someone who talks on: one turn with a second time where its second sentence starts.
+    static let longTurn = Turn(
+        side: .them, start: 0, text: "The first point is the price. The second one is the date.",
+        marks: [TimeMark(word: 6, time: 31)])
+
+    @Test func timesAreOnForMeetingsAndKept() {
+        let defaults = MemoryDefaults(), store = SettingsStore(defaults: defaults)
+        let model = MeetingsModel(library: Library(), actions: MeetingActions(), settings: store)
+        #expect(model.showsTimes)
+        model.showsTimes = false
+        // As after a restart: the settings are read anew.
+        let again = SettingsStore(defaults: defaults)
+        #expect(!MeetingsModel(library: Library(), actions: MeetingActions(), settings: again).showsTimes)
+        #expect(!again.value.meetingTimes)
+        #expect(!again.value.fileTimes, "files keep their own choice")
+    }
+
+    @Test(arguments: [true, false]) func aMeetingsPageCopyAndSaveFollowTimes(times: Bool) async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let meeting = Self.meeting()
+        let model = page([meeting], pasteboard: pasteboard)
+        model.showsTimes = times
+        let drawn = try await drawn(model)
+        defer { drawn.close() }
+        try await drawn.settle()
+        #expect(drawn.shows("0:30") == times, "\(drawn.lines.map(\.text))")
+        #expect(drawn.shows("1:15") == times)
+        VoiceOver.on()
+        defer { VoiceOver.off() }
+        try await drawn.read()
+        #expect(Self.timesSwitch(drawn) == (times ? "On" : "Off"))
+        model.copy(meeting)
+        #expect(pasteboard.string(forType: .string) == Transcript.file(meeting, times: times))
+        let url = FileManager.default.temporaryDirectory.appending(path: "uxie-times-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        model.save(meeting, to: url)
+        #expect(try String(contentsOf: url, encoding: .utf8) == Transcript.file(meeting, times: times))
+    }
+
+    @Test(arguments: [true, false]) func aLongTurnHasALineForEachTimeOnlyWithTimes(times: Bool) async throws {
+        let meeting = Self.meeting(turns: [Self.longTurn])
+        let model = page([meeting])
+        model.showsTimes = times
+        #expect(model.lines(meeting).map(\.start) == (times ? [0, 31] : [0]))
+        let drawn = try await drawn(model)
+        defer { drawn.close() }
+        try await drawn.settle()
+        #expect(drawn.shows("0:31") == times, "\(drawn.lines.map(\.text))")
+        // The name stands once, at the turn's first line.
+        #expect(drawn.lines.filter { $0.text == "Them" }.count == 1)
+        if times {
+            try drawn.click("The second one")
+            await eventually { model.player.time == 31 }
+            #expect(model.player.time == 31)
+            #expect(model.playingLine == 1)
+        }
+    }
+
+    /// Two hours of talk, 18,000 words, each turn with a second time.
+    static let twoHours: [Turn] = (0..<720).map { n in
+        Turn(
+            side: n.isMultiple(of: 2) ? .me : .them, start: Double(n) * 10,
+            text: Array(repeating: "made up words go on", count: 5).joined(separator: " "),
+            marks: [TimeMark(word: 12, time: Double(n) * 10 + 5)])
+    }
+
+    @Test(.timeLimit(.minutes(5))) func theLinesAreMadeOnceWhileAMeetingPlays() async throws {
+        var meeting = Self.meeting(turns: Self.twoHours)
+        meeting.seconds = 7_200
+        let model = page([meeting])
+        let drawn = try await drawn(model)
+        defer { drawn.close() }
+        try await drawn.settle()
+        #expect(model.linesMade == 1)
+        // As the player does: the time moves, and the page follows.
+        for tick in 0..<40 {
+            model.jump(to: 1_800 + Double(tick) / 10)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(model.playingLine == 360)
+        #expect(model.linesMade == 1)
+        // One tick's own work, beside what 1.1 did.
+        let clock = ContinuousClock()
+        var found = 0
+        let now = clock.measure { for _ in 0..<200 { found += model.playingLine ?? 0 } } / 200
+        let before = clock.measure {
+            for _ in 0..<200 { found += meeting.turns.lastIndex { $0.start <= model.player.time } ?? 0 }
+        } / 200
+        print("TICK two hours, \(found > 0 ? "" : "?")playing line: \(now) now, \(before) as in 1.1")
+        #expect(now < .milliseconds(1))
+        // The setting and the transcript each make them again, once.
+        model.showsTimes = false
+        _ = (model.lines(meeting), model.lines(meeting))
+        #expect(model.linesMade == 2)
+        model.library.meetings[0].turns.removeLast()
+        _ = (model.lines(model.library.meetings[0]), model.lines(model.library.meetings[0]))
+        #expect(model.linesMade == 3)
+    }
+
     @Test func clickingALineJumpsThere() async throws {
         let model = page([Self.meeting()])
         let drawn = try await drawn(model)
@@ -96,13 +198,13 @@ import Testing
     @Test func theLineBeingPlayedIsMarked() {
         let model = page([Self.meeting()])
         // Before anything is played, no line.
-        #expect(model.playingTurn == nil)
+        #expect(model.playingLine == nil)
         model.jump(to: 30)
-        #expect(model.playingTurn == 1)
+        #expect(model.playingLine == 1)
         model.jump(to: 74.9)
-        #expect(model.playingTurn == 1)
+        #expect(model.playingLine == 1)
         model.jump(to: 75)
-        #expect(model.playingTurn == 2)
+        #expect(model.playingLine == 2)
     }
 
     /// Where both talk, the bar holds both, one above the other, and VoiceOver names both.
@@ -208,6 +310,7 @@ import Testing
         meeting.seconds = 4_000
         meeting.turns = [Turn(side: .them, start: 1_234, text: "Sounds good to me.")]
         let model = page([meeting])
+        model.showsTimes = false
         let drawn = try await drawn(model)
         defer { drawn.close() }
         #expect(!drawn.shows("20:34"))
@@ -221,6 +324,22 @@ import Testing
         try await drawn.read()
         let names = Self.spoken(try #require(drawn.window.contentView))
         #expect(names.contains("Them, 20:34: Sounds good to me."), "\(names)")
+    }
+
+    /// What VoiceOver is told of the Times control, or nil where there is none.
+    static func timesSwitch(_ drawn: Drawn) -> String? {
+        func ask(_ element: NSObject, _ name: String) -> Any? {
+            let selector = NSSelectorFromString(name)
+            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+        }
+        func find(_ element: NSObject, depth: Int) -> String? {
+            if ask(element, "accessibilityLabel") as? String == "Times" {
+                return ask(element, "accessibilityValue").map { "\($0)" } ?? ""
+            }
+            let children = depth > 40 ? [] : (ask(element, "accessibilityChildren") as? [NSObject] ?? [])
+            return children.lazy.compactMap { find($0, depth: depth + 1) }.first
+        }
+        return drawn.window.contentView.flatMap { find($0, depth: 0) }
     }
 
     /// Everything VoiceOver is given a name for.
@@ -824,6 +943,8 @@ import Testing
         var meeting = Self.meeting()
         meeting.isRecordingGone = true
         let model = page([meeting])
+        // Without the lines' own times, which start at 0:00 too.
+        model.showsTimes = false
         let drawn = try await drawn(model)
         defer { drawn.close() }
         #expect(drawn.shows("The recording is gone"), "\(drawn.lines.map(\.text))")

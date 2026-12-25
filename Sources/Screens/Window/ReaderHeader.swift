@@ -124,6 +124,20 @@ struct ToolLabel: View {
     }
 }
 
+/// With the times or without: on the page, and in what Copy and Save write.
+struct TimesSwitch: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button { isOn.toggle() } label: { ToolLabel(words: "Times", icon: "clock", isLesser: true) }
+            .buttonStyle(AppButtonStyle(kind: isOn ? .on : .quiet))
+            .help(isOn ? "Hide the times" : "Show the times")
+            .accessibilityLabel("Times")
+            .accessibilityValue(isOn ? "On" : "Off")
+            .accessibilityAddTraits(.isToggle)
+    }
+}
+
 /// How far something has got, in ink.
 struct ProgressBar: View {
     let part: Double

@@ -17,6 +17,7 @@ import Foundation
     private let store: any LibraryStore
     private let transcriber: any LongTranscribing
     private let text: ([TimedWord]) -> String
+    private let paragraphs: ([TimedWord]) -> [Paragraph]
     private let keepAwake: (Bool) -> Void
     private var running: (id: UUID, work: Task<LongText, any Error>)?
     /// Meetings' transcripts, which go before any waiting file.
@@ -25,12 +26,14 @@ import Foundation
 
     public init(
         library: Library, store: any LibraryStore, transcriber: any LongTranscribing,
-        text: @escaping ([TimedWord]) -> String, keepAwake: @escaping (Bool) -> Void = { _ in }
+        text: @escaping ([TimedWord]) -> String, paragraphs: @escaping ([TimedWord]) -> [Paragraph] = { _ in [] },
+        keepAwake: @escaping (Bool) -> Void = { _ in }
     ) {
         self.library = library
         self.store = store
         self.transcriber = transcriber
         self.text = text
+        self.paragraphs = paragraphs
         self.keepAwake = keepAwake
     }
 
@@ -52,8 +55,12 @@ import Foundation
         run()
     }
 
-    /// Removes a waiting or running file from the list.
-    public func cancel(_ id: UUID) { delete(id) }
+    /// Removes a waiting or running file from the list. A click on Cancel can land just after the file has finished:
+    /// then it keeps its text.
+    public func cancel(_ id: UUID) {
+        guard library.files.first(where: { $0.id == id })?.state != .done else { return }
+        delete(id)
+    }
 
     /// Removes the text from the app, never the file.
     public func delete(_ id: UUID) {
@@ -124,7 +131,9 @@ import Foundation
         change(id) { file in
             switch result {
             case .success(let long):
+                // In one change, so that a text is never stored without its own times.
                 file.text = text(long.words)
+                file.paragraphs = paragraphs(long.words)
                 file.state = .done
             case .failure(let error):
                 file.state = .failed(Self.why(error))

@@ -11,7 +11,11 @@ import Testing
         var field = FocusedField(isSecure: false, characterBefore: nil)
         var canPost = true
         var canRead = true
+        /// The screen, or another user's turn.
+        var isLocked = false
         var isShortcutDown = false
+        /// How often the paste asked whether the key is still down.
+        private(set) var keyAsked = 0
         var options: [NSPasteboard.ContentsOptions] = []
         /// How long the app in front takes to read the clipboard after ⌘V. Nil means it never does.
         var readsAfter: Duration? = Duration.zero
@@ -28,9 +32,13 @@ import Testing
             },
             field: { [unowned self] in field },
             canPost: { [unowned self] in canPost },
-            isShortcutDown: { [unowned self] in isShortcutDown },
-            needsLeadingSpace: { $0?.isLetter ?? false },
+            isShortcutDown: { [unowned self] in
+                keyAsked += 1
+                return isShortcutDown
+            },
+            needsLeadingSpace: { $0?.isLetter == true || $0 == "." },
             canRead: { [unowned self] in canRead },
+            isLocked: { [unowned self] in isLocked },
             newContents: { [unowned self] board, options in
                 self.options.append(options)
                 board.prepareForNewContents(with: options)
@@ -392,12 +400,12 @@ import Testing
     }
 
     /// The give-back of an earlier paste is dropped, or it would overwrite what was copied for a paste by hand.
-    @Test(arguments: [true, false]) func aCopyAfterAnUnfinishedPasteStays(isPasswordField: Bool) async throws {
+    @Test(arguments: [true, false]) func aCopyAfterAnUnfinishedPasteStays(isScreenLocked: Bool) async throws {
         let w = World()
         w.copy("Copied earlier")
         _ = await w.paster.paste("First.", restore: true)
-        if isPasswordField {
-            w.field = FocusedField(isSecure: true, characterBefore: nil)
+        if isScreenLocked {
+            w.isLocked = true
         } else {
             w.canPost = false
         }
@@ -449,45 +457,85 @@ import Testing
         #expect(w.text == "First.")
     }
 
-    /// Clipboard managers skip a concealed text. ⌘V pastes it like any other.
-    @Test func aPasswordFieldsTextIsConcealed() async {
-        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    /// Every other text that stays is ordinary: a clipboard manager keeps it.
+    @Test func anOrdinaryTextThatStaysIsNotConcealed() async {
         let w = World()
-        w.field = FocusedField(isSecure: true, characterBefore: nil)
-        _ = await w.paster.paste("Spoken.", restore: true)
-        #expect(w.pasteboard.types?.contains(concealed) == true)
-        #expect(w.pasteboard.types?.contains(.init("org.nspasteboard.TransientType")) == false)
-        #expect(w.text == "Spoken.")
-        // Every other text that stays is ordinary.
-        w.field = FocusedField(isSecure: false, characterBefore: nil)
         w.readsAfter = nil
         _ = await w.paster.paste("Ordinary.", restore: true)
         #expect(await w.paster.outcome() == .leftOnClipboard)
-        #expect(w.pasteboard.types?.contains(concealed) == false)
+        #expect(w.pasteboard.types?.contains(.init("org.nspasteboard.ConcealedType")) == false)
     }
 
-    @Test func aPasswordFieldCopiesInstead() async {
+    @Test func aTextGoesIntoAPasswordFieldAsIntoAnyOther() async throws {
         let w = World()
         w.copy("Copied earlier")
         w.field = FocusedField(isSecure: true, characterBefore: nil)
         w.paster.prepare()
-        #expect(await w.paster.paste("Spoken.", restore: true) == .secureField)
+        #expect(await w.paster.paste("Spoken.", restore: true) == .pasted)
+        #expect(w.pasted == ["Spoken."])
+        try await untilRestored(w)
+        #expect(w.text == "Copied earlier")
+    }
+
+    /// Marked from the moment it is there: a clipboard history must not take it in the half second before it is read.
+    @Test(arguments: [true, false]) func aTextForASecretPlaceIsConcealedFromTheStart(restore: Bool) async throws {
+        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        let w = World()
+        w.copy("Copied earlier")
+        w.field = FocusedField(isSecure: true, characterBefore: nil)
+        _ = await w.paster.paste("Spoken.", restore: restore)
+        #expect(w.pastedTypes.last?.contains(concealed) == true)
+        if !restore {
+            // Left there, as the setting asks, and still marked.
+            #expect(await w.paster.outcome() == .read)
+            #expect(w.pasteboard.types?.contains(concealed) == true)
+        }
+        w.field = FocusedField(isSecure: false, characterBefore: nil)
+        _ = await w.paster.paste("Ordinary.", restore: restore)
+        #expect(w.pastedTypes.last?.contains(concealed) == false)
+    }
+
+    /// Also when macOS gives the dot that hides a password as the character before the cursor.
+    @Test func nothingIsPutInFrontInAPasswordFieldOrUnderSecureInput() async {
+        let w = World()
+        w.field = FocusedField(isSecure: true, characterBefore: ".")
+        _ = await w.paster.paste("Spoken.", restore: true)
+        #expect(w.pasted == ["Spoken."])
+    }
+
+    @Test func aTextNobodyTookUnderSecureInputStaysConcealed() async {
+        let w = World()
+        w.field = FocusedField(isSecure: true, characterBefore: nil)
+        w.readsAfter = nil
+        _ = await w.paster.paste("Spoken.", restore: true)
+        #expect(await w.paster.outcome() == .leftOnClipboard)
+        #expect(w.text == "Spoken.")
+        #expect(w.pasteboard.types?.contains(.init("org.nspasteboard.ConcealedType")) == true)
+    }
+
+    @Test(arguments: [false, true]) func nothingIsPastedWhileTheScreenIsLocked(underSecureInput: Bool) async {
+        let w = World()
+        w.copy("Copied earlier")
+        w.field = FocusedField(isSecure: underSecureInput, characterBefore: nil)
+        w.isLocked = true
+        w.paster.prepare()
+        #expect(await w.paster.paste("Spoken.", restore: true) == .locked)
         #expect(w.sent == 0 && w.pasted.isEmpty)
         #expect(w.text == "Spoken.")
+        #expect(w.pasteboard.types?.contains(.init("org.nspasteboard.ConcealedType")) == underSecureInput)
         #expect(w.options == [.currentHostOnly])
     }
 
-    @Test func aPasswordFieldEnteredWhileWaitingGetsNothing() async {
+    @Test func aScreenLockedWhileWaitingForTheKeyGetsNothing() async {
         let w = World()
-        w.copy("Copied earlier")
         w.isShortcutDown = true
         async let result = w.paster.paste("Spoken.", restore: true)
-        try? await Task.sleep(for: .milliseconds(50))
-        w.field = FocusedField(isSecure: true, characterBefore: nil)
+        // Locked only once the paste waits for the key, so that only the second look can see it.
+        while w.keyAsked == 0 { try? await Task.sleep(for: .milliseconds(1)) }
+        w.isLocked = true
         w.isShortcutDown = false
-        #expect(await result == .secureField)
+        #expect(await result == .locked)
         #expect(w.pasted.isEmpty)
-        #expect(w.text == "Spoken.")
     }
 
     @Test func withoutPermissionTheTextStaysOnTheClipboard() async throws {

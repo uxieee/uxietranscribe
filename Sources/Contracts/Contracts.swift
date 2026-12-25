@@ -35,6 +35,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var rememberVoices = true
     /// Ask GitHub once a day whether there is a newer version.
     public var checkForUpdates = true
+    /// Show the time in front of each paragraph of a meeting's text, and of a file's.
+    public var meetingTimes = true
+    public var fileTimes = false
 
     public init() {}
 
@@ -58,6 +61,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         read(.findSpeakers, into: &findSpeakers)
         read(.rememberVoices, into: &rememberVoices)
         read(.checkForUpdates, into: &checkForUpdates)
+        read(.meetingTimes, into: &meetingTimes)
+        read(.fileTimes, into: &fileTimes)
     }
 }
 
@@ -96,7 +101,7 @@ public struct SpokenText: Equatable, Sendable {
 
 public enum SpeechOutcome: Equatable, Sendable { case text(SpokenText), quiet, failed }
 public enum ModelStatus: Equatable, Sendable { case absent, downloading(Double), preparing, ready, failed(String) }
-public enum PasteResult: Equatable, Sendable { case pasted, secureField, noPermission }
+public enum PasteResult: Equatable, Sendable { case pasted, locked, noPermission }
 
 /// What became of a pasted text. Nobody reading it leaves it on the clipboard, for a paste by hand, unless something
 /// else was copied meanwhile.

@@ -64,6 +64,29 @@ import Testing
         #expect(calls == ["dismiss", "start"])
     }
 
+    @Test(arguments: [true, false]) func thePillSaysWhenTheScreenIsFilmed(filming: Bool) async throws {
+        var live = Self.live()
+        live.filming = filming
+        let drawn = Drawn(MeetingPillView(live: live, actions: MeetingActions()), width: 520, height: 60)
+        defer { drawn.close() }
+        try await drawn.read()
+        #expect(drawn.shows("Filming screen") == filming, "\(drawn.lines.map(\.text))")
+        #expect(drawn.shows("Stop"))
+    }
+
+    @Test func aRefusedPictureOpensTheScreenSettings() async throws {
+        var opened = 0
+        let drawn = Drawn(
+            MeetingPillView(
+                live: Self.live(.noPicture(refused: true)), actions: MeetingActions(openScreenSettings: { opened += 1 })),
+            width: 560, height: 90)
+        defer { drawn.close() }
+        try await drawn.read()
+        try drawn.click("Open settings")
+        await eventually { opened == 1 }
+        #expect(opened == 1)
+    }
+
     @Test(arguments: [true, false]) func bothPillsNeverOverlap(top: Bool) {
         let area = CGRect(x: -2000, y: 100, width: 2000, height: 1000)
         let placement: PillPlacement = top ? .top : .bottom
@@ -106,6 +129,8 @@ import Testing
         (.lowDisk, "Less than 2 GB is free", nil),
         (.cannotSave(.me), "Your voice can't be saved", nil),
         (.cannotSave(.them), "The others can't be saved", nil),
+        (.noPicture(refused: true), "No video: macOS isn't allowing it", "Open settings"),
+        (.noPicture(refused: false), "No video: the screen can't be filmed", nil),
     ] as [(MeetingNotice, String, String?)])
     func everyNoticeHasItsWords(notice: MeetingNotice, words: String, button: String?) async throws {
         #expect(MeetingText.notice(notice).words.hasPrefix(words))

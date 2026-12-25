@@ -71,8 +71,8 @@ extension Font {
 /// The buttons of the mockup, all of them round-ended.
 struct AppButtonStyle: ButtonStyle {
     /// `outlined` lies on a card, `onSky` on the sky, `quiet` is words only, `main` is ink and `stop` red.
-    /// `action` is the one thing a message offers: words only, in ink.
-    enum Kind { case outlined, main, stop, onSky, quiet, action }
+    /// `action` is the one thing a message offers: words only, in ink. `on` is a quiet tool that is switched on.
+    enum Kind { case outlined, main, stop, onSky, quiet, action, on }
     var kind = Kind.outlined
 
     func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, kind: kind) }
@@ -94,18 +94,19 @@ struct AppButtonStyle: ButtonStyle {
                 case .onSky: active ? .voiceFill : .page
                 case .quiet: active ? .softFill : .clear
                 case .action: active ? .softActive : .clear
+                case .on: active ? .softActive : .softFill
                 }
             let words: Color =
                 switch kind {
                 case .main, .stop: .onVoice
                 case .quiet: active ? .ink : .sub
-                case .outlined, .onSky, .action: .ink
+                case .outlined, .onSky, .action, .on: .ink
                 }
             configuration.label
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(words)
                 .lineLimit(1)
-                .padding(.horizontal, kind == .quiet || kind == .action ? 10 : 15)
+                .padding(.horizontal, kind == .quiet || kind == .action || kind == .on ? 10 : 15)
                 .frame(minHeight: kind == .onSky ? 38 : 34)
                 .background {
                     Capsule().fill(fill).shadow(color: .black.opacity(kind == .onSky ? 0.14 : 0), radius: 6, y: 3)

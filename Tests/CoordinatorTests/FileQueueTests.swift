@@ -40,9 +40,12 @@ private actor FakeTranscriber: LongTranscribing {
 
 private final class FakeLibraryStore: LibraryStore {
     private let saved = OSAllocatedUnfairLock(initialState: [FileText]())
+    /// Every save, in order.
+    let log = OSAllocatedUnfairLock(initialState: [FileText]())
     var all: [FileText] { saved.withLock { $0 } }
     func files() throws -> [FileText] { all.sorted { $0.addedAt > $1.addedAt } }
     func save(_ f: FileText) throws {
+        log.withLock { $0.append(f) }
         saved.withLock { all in
             if let i = all.firstIndex(where: { $0.id == f.id }) { all[i] = f } else { all.append(f) }
         }
@@ -62,7 +65,9 @@ private final class FakeLibraryStore: LibraryStore {
         private(set) var awake: [Bool] = []
         private(set) lazy var queue = FileQueue(
             library: library, store: store, transcriber: transcriber,
-            text: { $0.map(\.text).joined(separator: " ") }, keepAwake: { [unowned self] in awake.append($0) })
+            text: { $0.map(\.text).joined(separator: " ") },
+            paragraphs: { words in words.map { Paragraph(start: $0.start, speaker: nil, text: $0.text) } },
+            keepAwake: { [unowned self] in awake.append($0) })
 
         init(hasModel: Bool = true) { queue.hasModel = hasModel }
 
@@ -175,6 +180,30 @@ private final class FakeLibraryStore: LibraryStore {
         #expect(await w.transcriber.stopped == ["a.mp4"])
         #expect(w.library.files.map(\.url.lastPathComponent) == ["c.mp4"])
         #expect(w.store.all.map(\.url.lastPathComponent) == ["c.mp4"])
+    }
+
+    /// Also with speakers off, and in one save with the text: a text is never stored without its times.
+    @Test func aTranscribedFileKeepsItsTimes() async {
+        let w = World()
+        w.add("a.mp4")
+        await w.asked("a.mp4")
+        await w.transcriber.answer("a.mp4", "one two")
+        await w.until("done") { w.state("a.mp4") == .done }
+        #expect(w.row("a.mp4")?.paragraphs.map(\.text) == ["one", "two"])
+        let withText = w.store.log.withLock { $0.filter { !$0.text.isEmpty } }
+        #expect(!withText.isEmpty && withText.allSatisfy { $0.paragraphs.map(\.text) == ["one", "two"] })
+    }
+
+    /// A click on Cancel can land just after the file has finished.
+    @Test func cancelTakesNoFinishedText() async {
+        let w = World()
+        w.add("a.mp4")
+        await w.asked("a.mp4")
+        await w.transcriber.answer("a.mp4", "one two")
+        await w.until("done") { w.state("a.mp4") == .done }
+        w.queue.cancel(w.id("a.mp4"))
+        #expect(w.row("a.mp4")?.text == "one two")
+        #expect(w.store.all.map(\.text) == ["one two"])
     }
 
     @Test(arguments: [

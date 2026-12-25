@@ -77,8 +77,11 @@ public struct Paragraph: Codable, Equatable, Sendable {
     public let start: Double
     public var speaker: Int?
     public let text: String
+    /// The times after the first. Empty when one time is all, nil in text written before times were kept.
+    public var marks: [TimeMark]?
 
-    public init(start: Double, speaker: Int?, text: String) {
+    public init(start: Double, speaker: Int?, text: String, marks: [TimeMark]? = []) {
+        self.marks = marks
         self.start = start
         self.speaker = speaker
         self.text = text

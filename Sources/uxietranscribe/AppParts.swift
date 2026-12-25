@@ -130,6 +130,7 @@ import TextRules
         var awake: (any NSObjectProtocol)?
         files = FileQueue(
             library: library, store: store ?? NoLibrary(), transcriber: transcriber, text: Transcript.paragraphs,
+            paragraphs: Transcript.timedParagraphs,
             keepAwake: { isWorking in
                 if isWorking {
                     awake = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Transcribing a file")
@@ -142,9 +143,27 @@ import TextRules
 
         let library = library
         var meetingAwake: (any NSObjectProtocol)?
+        let tracks: any MeetingRecording
+        var soundStart: (() -> Double)?
+        if let meetingRecorder {
+            tracks = meetingRecorder
+        } else {
+            let real = MeetingRecorder(microphoneName: { settings.value.microphoneName })
+            tracks = real
+            soundStart = { real.startedAt }
+        }
+        // A check's copy never asks for the screen and never films: what is on it is the user's.
+        let screenAsking = ScreenAsking(
+            canSee: Permissions.canSeeScreen, ask: places.isReal ? Permissions.askToSeeScreen : {},
+            defaults: places.defaults)
+        let screen = places.isReal
+            ? soundStart.map { zero in
+                MeetingController.Screen(
+                    isOn: { settings.value.recordScreen }, make: { ScreenVideo(zero: { zero() }) })
+            } : nil
         let meetings = MeetingController(
             folder: places.data.appending(path: "Meetings"), library: library, store: store ?? NoLibrary(),
-            recorder: meetingRecorder ?? MeetingRecorder(microphoneName: { settings.value.microphoneName }),
+            recorder: tracks,
             transcriber: transcriber, turns: Transcript.turns, queue: files.goFirst, clock: ContinuousClock(),
             mac: MeetingController.MacFacts(
                 freeSpace: {
@@ -176,7 +195,7 @@ import TextRules
                         meetingAwake = nil
                     }
                 }),
-            microphoneUID: { settings.value.microphoneUID })
+            microphoneUID: { settings.value.microphoneUID }, screen: screen)
         self.meetings = meetings
         let meetingActions = MeetingActions(
             start: { Task { await meetings.start() } }, stop: { Task { await meetings.stop(.user) } },
@@ -186,7 +205,15 @@ import TextRules
             showInFinder: { id in
                 NSWorkspace.shared.activateFileViewerSelecting([places.data.appending(path: "Meetings/\(id.uuidString)")])
             },
-            folder: { places.data.appending(path: "Meetings/\($0.uuidString)") })
+            folder: { places.data.appending(path: "Meetings/\($0.uuidString)") },
+            openScreenSettings: Permissions.openScreenSettings)
+        let screenAccess: () -> ScreenAccess = {
+            switch screenAsking.access {
+            case .unknown: .unknown
+            case .allowed: .allowed
+            case .refused: .refused
+            }
+        }
         if tellsSpeakersApart {
             speakers = SpeakerParts(
                 places: places, store: store, library: library, meetings: meetings, files: files,
@@ -203,7 +230,8 @@ import TextRules
             choosingShortcut: tap.setPaused, pages: Self.pages, library: library,
             files: FileActions(
                 add: files.add, cancel: files.cancel, retry: files.retry, delete: files.delete, rename: files.rename),
-            meetings: meetingActions, speakers: speakers?.actions ?? SpeakerActions())
+            meetings: meetingActions, screenAccess: screenAccess, showsVideo: true,
+            speakers: speakers?.actions ?? SpeakerActions())
         setup = SetupFlow(
             checks: SetupChecks(
                 microphone: {
@@ -229,7 +257,7 @@ import TextRules
         statusItem = StatusItem(
             model: model, open: window.show, fix: { links.parts?.fix($0) }, stop: controller.stopFromClick,
             pages: Self.pages, library: library, meetings: meetingActions, settings: settings, microphones: microphones,
-            choosingShortcut: tap.setPaused)
+            choosingShortcut: tap.setPaused, screenAccess: screenAccess, showsVideo: true)
         // An open panel has the keyboard, and Esc closes it.
         statusItem.panelChanged = tap.setPanelOpen
 
@@ -254,7 +282,11 @@ import TextRules
             },
             pill: controller.settingsChanged,
             openAtLogin: { if places.isReal { LoginItem.set($0) } },
-            model: loader.choose)
+            model: loader.choose,
+            screen: { on in
+                if on { screenAsking.switchedOn() }
+                meetings.screenSwitched(on)
+            })
         links.parts = self
     }
 

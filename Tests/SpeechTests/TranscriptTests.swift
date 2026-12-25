@@ -31,6 +31,134 @@ struct TranscriptTests {
         #expect(Transcript.paragraphs([]) == "")
     }
 
+    @Test func timedParagraphsBreakWhereTheTextDoes() {
+        let words = [
+            TimedWord(text: "One.", start: 0.4, end: 1), TimedWord(text: "Two.", start: 2.9, end: 3),
+            TimedWord(text: "Three.", start: 5, end: 6),
+        ]
+        let parts = Transcript.timedParagraphs(words)
+        #expect(parts == [
+            Paragraph(start: 0.4, speaker: nil, text: "One. Two."), Paragraph(start: 5, speaker: nil, text: "Three."),
+        ])
+        #expect(parts.map(\.text).joined(separator: "\n\n") == Transcript.paragraphs(words))
+        #expect(Transcript.timedParagraphs([]) == [])
+    }
+
+    /// One word a second with no pause, and a sentence ending at the 10th, the 35th and the 101st.
+    private var lecture: [TimedWord] {
+        (0..<130).map {
+            let text = [9: "w9.", 34: "w34.\"", 100: "w100?"][$0] ?? "w\($0)"
+            return TimedWord(text: text, start: Double($0), end: Double($0) + 0.5)
+        }
+    }
+
+    /// The first end of a sentence once 30 s have passed, and after 60 s without one, between two words.
+    private let lectureMarks = [TimeMark(word: 35, time: 35), TimeMark(word: 95, time: 95)]
+
+    @Test func someoneWhoTalksForLongGetsMoreThanOneTime() throws {
+        let paragraph = try #require(Transcript.timedParagraphs(lecture).first)
+        #expect(paragraph.marks == lectureMarks)
+        let lines = Transcript.lines(paragraph)
+        #expect(lines.map(\.start) == [0, 35, 95])
+        #expect(lines.map(\.text).joined(separator: " ") == paragraph.text)
+        #expect(lines.first?.text.hasSuffix("w34.\"") == true)
+        #expect(Transcript.paragraphs(lecture) == paragraph.text)
+
+        let turns = Transcript.turns(me: [], them: lecture, leftOut: [])
+        #expect(turns.map(\.marks) == [lectureMarks])
+        #expect(Transcript.lines(turns[0]).map(\.start) == [0, 35, 95])
+        #expect(Speakers.assign(lecture, to: []).map(\.marks) == [lectureMarks])
+        // A short turn has its start and nothing else.
+        #expect(Transcript.turns(me: said("yes I can.", at: 3), them: [], leftOut: []).map(\.marks) == [nil])
+        #expect(Transcript.lines(Turn(side: .me, start: 3, text: "Yes.")) == [.init(start: 3, text: "Yes.")])
+    }
+
+    /// A mark that points outside the text is passed over.
+    @Test func aMarkOutsideTheTextIsIgnored() {
+        let turn = Turn(side: .me, start: 1, text: "a b", marks: [TimeMark(word: 0, time: 2), TimeMark(word: 9, time: 3)])
+        #expect(Transcript.lines(turn) == [.init(start: 1, text: "a b")])
+    }
+
+    private func meeting(_ turns: [Turn], _ speakers: [Int: SpeakerName]) -> Meeting {
+        Meeting(
+            id: UUID(), name: "Call", startedAt: .now, seconds: 4_000, hasVideo: false, missing: [], stopReason: .user,
+            state: .done, turns: turns, peaksMe: [], peaksThem: [], leftOut: [], triedByItself: false,
+            speakers: speakers)
+    }
+
+    @Test func aMeetingsTextWithAndWithoutTimes() {
+        let call = meeting(
+            [
+                Turn(side: .them, start: 7.6, text: "Hello. Again.", speaker: 1, marks: [TimeMark(word: 1, time: 41)]),
+                Turn(side: .me, start: 3_723, text: "Hi."),
+            ], [1: SpeakerName(name: "Anna", person: nil, isGuess: false)])
+        // The name isn't said again on a later line of the same turn.
+        #expect(Transcript.file(call) == "0:07 Anna: Hello.\n0:41 Again.\n\n1:02:03 Me: Hi.")
+        #expect(Transcript.file(call, times: true) == Transcript.file(call))
+        #expect(Transcript.file(call, times: false) == "Anna: Hello. Again.\n\nMe: Hi.")
+    }
+
+    /// Two voices under one name are written as one turn, and a time that far on isn't lost with the second.
+    @Test func turnsMergedUnderOneNameKeepALaterTime() {
+        let anna = SpeakerName(name: "Anna", person: nil, isGuess: false)
+        let call = meeting(
+            [
+                Turn(side: .them, start: 0, text: "So", speaker: 1),
+                Turn(side: .them, start: 40, text: "then we go. Now", speaker: 2, marks: [TimeMark(word: 3, time: 75)]),
+            ], [1: anna, 2: anna])
+        #expect(Transcript.file(call) == "0:00 Anna: So\n0:40 then we go.\n1:15 Now")
+        #expect(Transcript.file(call, times: false) == "Anna: So then we go. Now")
+    }
+
+    private func made(_ paragraphs: [Paragraph], _ speakers: [Int: SpeakerName] = [:], text: String) -> FileText {
+        FileText(
+            id: UUID(), url: URL(filePath: "/a.m4a"), addedAt: .now, state: .done, text: text, speakers: speakers,
+            paragraphs: paragraphs)
+    }
+
+    @Test func aFilesTextWithAndWithoutTimes() {
+        let file = made(
+            [
+                Paragraph(start: 7, speaker: nil, text: "One. Two.", marks: [TimeMark(word: 1, time: 40)]),
+                Paragraph(start: 3_723, speaker: nil, text: "Three."),
+            ], text: "One. Two.\n\nThree.")
+        #expect(Transcript.hasTimes(file))
+        #expect(Transcript.file(file, times: true) == "0:07 One.\n0:40 Two.\n\n1:02:03 Three.")
+        #expect(Transcript.file(file, times: false) == file.text)
+    }
+
+    /// As on the page: a name before each paragraph that has a speaker.
+    @Test func aFilesTextWithSpeakers() {
+        let file = made(
+            [
+                Paragraph(start: 7, speaker: 1, text: "Hello. There.", marks: [TimeMark(word: 1, time: 38)]),
+                Paragraph(start: 49, speaker: 2, text: "Yes."), Paragraph(start: 52, speaker: nil, text: "Well."),
+            ], [1: SpeakerName(name: "Anna", person: nil, isGuess: true)], text: "Hello. There. Yes. Well.")
+        #expect(Transcript.file(file, times: true) == "0:07 Anna?: Hello.\n0:38 There.\n\n0:49 Speaker 2: Yes.\n\n0:52 Well.")
+        #expect(Transcript.file(file, times: false) == "Anna?: Hello. There.\n\nSpeaker 2: Yes.\n\nWell.")
+    }
+
+    /// A file written before times were kept: with speakers it has paragraphs, but it is copied as it was.
+    @Test func onlyAFileWhoseTimesWereKeptHasThem() {
+        for paragraphs in [[], [Paragraph(start: 7, speaker: 1, text: "Hello.", marks: nil)]] {
+            let file = made(paragraphs, text: "Hello. As it was.")
+            #expect(!Transcript.hasTimes(file))
+            #expect(Transcript.file(file, times: true) == file.text)
+            #expect(Transcript.file(file, times: false) == file.text)
+        }
+    }
+
+    /// What an earlier version wrote still reads, and a turn without marks is written as it wrote it.
+    @Test func theTypesReadAndWriteAsBeforeWithoutMarks() throws {
+        let turn = try JSONDecoder().decode(Turn.self, from: Data(#"{"side":"me","start":1,"text":"x"}"#.utf8))
+        #expect(turn.marks == nil)
+        #expect(try !String(decoding: JSONEncoder().encode(turn), as: UTF8.self).contains("marks"))
+        let paragraph = try JSONDecoder().decode(Paragraph.self, from: Data(#"{"start":1,"text":"x"}"#.utf8))
+        #expect(paragraph.marks == nil)
+        let marked = Paragraph(start: 1, speaker: nil, text: "a b", marks: [TimeMark(word: 1, time: 40)])
+        #expect(try JSONDecoder().decode(Paragraph.self, from: JSONEncoder().encode(marked)) == marked)
+    }
+
     @Test func turnsAlternateByTime() {
         let turns = Transcript.turns(
             me: said("yes I can", at: 3) + said("see you then", at: 9),

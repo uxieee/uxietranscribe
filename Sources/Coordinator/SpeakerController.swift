@@ -6,6 +6,8 @@ import Observation
 public struct SpeakerRules {
     public var turns: (_ me: [TimedWord], _ them: [TimedWord], _ spans: [SpeakerSpan], _ leftOut: [LeftOut]) -> [Turn]
     public var paragraphs: (_ words: [TimedWord], _ spans: [SpeakerSpan]) -> [Paragraph]
+    /// The same text's paragraphs, each with its times and no speaker.
+    public var timed: ([TimedWord]) -> [Paragraph]
     /// A file's text without speakers.
     public var fileText: ([TimedWord]) -> String
     public var recognise: ([Int: VoiceNumbers], [Person]) -> [Int: SpeakerName]
@@ -21,6 +23,7 @@ public struct SpeakerRules {
     public init(
         turns: @escaping ([TimedWord], [TimedWord], [SpeakerSpan], [LeftOut]) -> [Turn],
         paragraphs: @escaping ([TimedWord], [SpeakerSpan]) -> [Paragraph],
+        timed: @escaping ([TimedWord]) -> [Paragraph],
         fileText: @escaping ([TimedWord]) -> String,
         recognise: @escaping ([Int: VoiceNumbers], [Person]) -> [Int: SpeakerName],
         learn: @escaping (VoicePrint, Person) -> Person, unlearn: @escaping (PrintSource, Person) -> Person,
@@ -30,6 +33,7 @@ public struct SpeakerRules {
     ) {
         self.turns = turns
         self.paragraphs = paragraphs
+        self.timed = timed
         self.fileText = fileText
         self.recognise = recognise
         self.learn = learn
@@ -223,7 +227,7 @@ public enum SpeakerSearch: Equatable, Sendable { case done, recordingGone, would
             case .file(let heard):
                 this.files.update(id) {
                     $0.text = this.rules.fileText(heard)
-                    $0.paragraphs = []
+                    $0.paragraphs = this.rules.timed(heard)
                 }
             }
             await this.find(words, of: id, text: text)

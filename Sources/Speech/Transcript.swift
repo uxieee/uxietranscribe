@@ -5,6 +5,8 @@ import Foundation
 public enum Transcript {
     private static let paragraphPause = 2.0
     private static let turnPause = 1.0
+    private static let longLine = 30.0
+    private static let longestLine = 60.0
     // What makes words under "Me" an echo of "Them". All of it must hold, because when unsure, a word is kept.
     private static let shortestEcho = 4
     private static let matching = 0.8
@@ -23,8 +25,68 @@ public enum Transcript {
     private static let echoedPlaces = 3
     private static let dictated = "[left out: you were dictating]"
 
+    public struct TimedLine: Equatable, Sendable {
+        public let start: Double
+        public let text: String
+    }
+
+    /// A turn as the lines it is shown and written in with times on: one, unless it goes on for long.
+    public static func lines(_ turn: Turn) -> [TimedLine] {
+        lines(turn.text, from: turn.start, marks: turn.marks)
+    }
+
+    public static func lines(_ paragraph: Paragraph) -> [TimedLine] {
+        lines(paragraph.text, from: paragraph.start, marks: paragraph.marks)
+    }
+
+    private static func lines(_ text: String, from start: Double, marks: [TimeMark]?) -> [TimedLine] {
+        let words = text.components(separatedBy: " ")
+        var lines: [TimedLine] = []
+        var (from, at) = (0, start)
+        for mark in marks ?? [] where mark.word > from && mark.word < words.count {
+            lines.append(TimedLine(start: at, text: words[from..<mark.word].joined(separator: " ")))
+            (from, at) = (mark.word, mark.time)
+        }
+        lines.append(TimedLine(start: at, text: words[from...].joined(separator: " ")))
+        return lines
+    }
+
+    /// Whether the times of a file's paragraphs were kept. One written before that has none to show, also where
+    /// finding its speakers made paragraphs of it.
+    public static func hasTimes(_ f: FileText) -> Bool {
+        !f.paragraphs.isEmpty && f.paragraphs.allSatisfy { $0.marks != nil }
+    }
+
+    /// Where someone talks on: a new time at the first end of a sentence once `longLine` has passed since the last,
+    /// and without one between two words after `longestLine`.
+    static func marks(_ words: [TimedWord]) -> [TimeMark] {
+        var marks: [TimeMark] = []
+        var since = words.first?.start ?? 0
+        var index = 0
+        for (word, next) in zip(words, words.dropFirst()) {
+            index += word.text.components(separatedBy: " ").count
+            let passed = next.start - since
+            guard passed >= longestLine || passed >= longLine && endsSentence(word.text) else { continue }
+            marks.append(TimeMark(word: index, time: next.start))
+            since = next.start
+        }
+        return marks
+    }
+
+    private static func endsSentence(_ word: String) -> Bool {
+        let last = word.reversed().drop { "\"')]\u{201D}\u{2019}".contains($0) }.first
+        return last.map { ".?!\u{2026}".contains($0) } ?? false
+    }
+
     public static func paragraphs(_ words: [TimedWord]) -> String {
-        grouped(words, pause: paragraphPause).map(text).joined(separator: "\n\n")
+        timedParagraphs(words).map(\.text).joined(separator: "\n\n")
+    }
+
+    /// The same paragraphs, each with the time of its first word. Nobody is named in them.
+    public static func timedParagraphs(_ words: [TimedWord]) -> [Paragraph] {
+        grouped(words, pause: paragraphPause).map {
+            Paragraph(start: $0[0].start, speaker: nil, text: text($0), marks: marks($0))
+        }
     }
 
     /// "Me" without what the microphone only heard from the speakers.
@@ -78,36 +140,39 @@ public enum Transcript {
             }
         }
         let mine = grouped(withoutEchoes(me: me, them: them), pause: turnPause)
-        var all: [(turn: Turn, isMark: Bool)] = theirs.map {
-            (Turn(side: .them, start: $0.words[0].start, text: text($0.words), speaker: $0.speaker), false)
+        // Each turn keeps its words beside it, for the times inside it.
+        var all: [(turn: Turn, words: [TimedWord], isMark: Bool)] = theirs.map {
+            (Turn(side: .them, start: $0.words[0].start, text: text($0.words), speaker: $0.speaker), $0.words, false)
         }
-        all += mine.map { (Turn(side: .me, start: $0[0].start, text: text($0)), false) }
-        all += leftOut.map { (Turn(side: .me, start: $0.start, text: dictated), true) }
+        all += mine.map { (Turn(side: .me, start: $0[0].start, text: text($0)), $0, false) }
+        all += leftOut.map { (Turn(side: .me, start: $0.start, text: dictated), [], true) }
         // At the same moment, theirs comes first.
         all.sort { ($0.turn.start, $0.turn.side == .me ? 1 : 0) < ($1.turn.start, $1.turn.side == .me ? 1 : 0) }
-        var turns: [Turn] = []
+        var turns: [(turn: Turn, words: [TimedWord])] = []
         var mayGrow = false
-        for (turn, isMark) in all {
-            if mayGrow, !isMark, let last = turns.last, last.side == turn.side, last.speaker == turn.speaker {
-                turns[turns.count - 1] = joined(last, turn)
+        for (turn, words, isMark) in all {
+            if mayGrow, !isMark, let last = turns.last?.turn, last.side == turn.side, last.speaker == turn.speaker {
+                turns[turns.count - 1].turn = joined(last, turn)
+                turns[turns.count - 1].words += words
             } else {
-                turns.append(turn)
+                turns.append((turn, words))
             }
             mayGrow = !isMark
         }
-        return turns
+        return turns.map {
+            var turn = $0.turn
+            let marks = marks($0.words)
+            turn.marks = marks.isEmpty ? nil : marks
+            return turn
+        }
     }
 
-    /// With the names given to speakers. A guess keeps its question mark.
-    public static func file(_ m: Meeting) -> String {
+    /// What is copied and saved for a meeting: with the names given to speakers. A guess keeps its question mark.
+    public static func file(_ m: Meeting, times: Bool = true) -> String {
         var lines: [(turn: Turn, name: String, person: UUID?)] = []
         for turn in m.turns {
             let named = turn.speaker.flatMap { m.speakers[$0] }
-            let name =
-                if turn.side == .me { "Me" }
-                else if let named { named.isGuess ? named.name + "?" : named.name }
-                else if let speaker = turn.speaker { "Speaker \(speaker)" }
-                else { "Them" }
+            let name = turn.side == .me ? "Me" : turn.speaker.map { called($0, in: m.speakers) } ?? "Them"
             // Two speakers given the same name are one, unless they are two people who share it.
             if named != nil, let last = lines.last, last.turn.speaker != turn.speaker, last.name == name,
                 last.person == named?.person
@@ -117,11 +182,45 @@ public enum Transcript {
                 lines.append((turn, name, named?.person))
             }
         }
-        return lines.map { "\(clock($0.turn.start)) \($0.name): \($0.turn.text)" }.joined(separator: "\n\n")
+        return lines.map { entry in
+            guard times else { return "\(entry.name): \(entry.turn.text)" }
+            return timed(Self.lines(entry.turn), name: "\(entry.name): ")
+        }.joined(separator: "\n\n")
+    }
+
+    /// One time before each line, and the name only before the first.
+    private static func timed(_ lines: [TimedLine], name: String) -> String {
+        lines.enumerated().map { "\(clock($1.start)) \($0 == 0 ? name : "")\($1.text)" }.joined(separator: "\n")
+    }
+
+    /// What is copied and saved for a file: as its page shows it. Without speakers and without times that is the
+    /// text itself, which is also all there is for a file whose times weren't kept.
+    public static func file(_ f: FileText, times: Bool) -> String {
+        let isNamed = f.paragraphs.contains { $0.speaker != nil }
+        guard hasTimes(f), times || isNamed else { return f.text }
+        return f.paragraphs.map { part in
+            let name = part.speaker.map { "\(called($0, in: f.speakers)): " } ?? ""
+            return times ? timed(lines(part), name: name) : name + part.text
+        }.joined(separator: "\n\n")
+    }
+
+    /// A speaker's name in a text: the one given, a guess with its question mark, or the number.
+    private static func called(_ speaker: Int, in names: [Int: SpeakerName]) -> String {
+        guard let named = names[speaker] else { return "Speaker \(speaker)" }
+        return named.isGuess ? named.name + "?" : named.name
     }
 
     private static func joined(_ first: Turn, _ then: Turn) -> Turn {
-        Turn(side: first.side, start: first.start, text: first.text + " " + then.text, speaker: first.speaker)
+        let before = first.text.components(separatedBy: " ").count
+        var marks = first.marks ?? []
+        // The second one's start was a time of its own. It stays one when enough has passed since the last.
+        if then.start - (marks.last?.time ?? first.start) >= longLine {
+            marks.append(TimeMark(word: before, time: then.start))
+        }
+        marks += (then.marks ?? []).map { TimeMark(word: $0.word + before, time: $0.time) }
+        return Turn(
+            side: first.side, start: first.start, text: first.text + " " + then.text, speaker: first.speaker,
+            marks: marks.isEmpty ? nil : marks)
     }
 
     public static func clock(_ seconds: Double) -> String {

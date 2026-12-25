@@ -114,7 +114,7 @@ import os
         guard await wait(120, until: { await self.parts.engine.isReady() }) else { return report("model is ready", false) }
         switch kind {
         case .clipboard: await clipboardComesBack()
-        case .secure: await passwordFieldStaysEmpty()
+        case .secure: await passwordFieldGetsTheText()
         case .panel: await panelDoesNotCatchThePaste()
         case .busy: await mainThreadStaysFree()
         case .history: await historyKeepsFive()
@@ -317,7 +317,8 @@ import os
         }
     }
 
-    private func passwordFieldStaysEmpty() async {
+    /// A password field is pasted into like any other.
+    private func passwordFieldGetsTheText() async {
         for round in 1...5 {
             text.string = ""
             password.stringValue = ""
@@ -332,11 +333,9 @@ import os
             parts.controller.handle(.stop)
             report("round \(round): saved to History", await wait(10) { self.dictations == saved + 1 })
             try? await Task.sleep(for: .seconds(1))
-            report("round \(round): nothing in the password field", password.stringValue.isEmpty)
+            report("round \(round): the text is in the password field", !password.stringValue.isEmpty)
             report("round \(round): nothing in the normal field", text.string.isEmpty)
-            report(
-                "round \(round): the text was copied instead",
-                Contents(.general) != before && NSPasteboard.general.string(forType: .string)?.isEmpty == false)
+            report("round \(round): the clipboard is the same, byte for byte", await wait(5) { Contents(.general) == before })
         }
     }
 
@@ -488,8 +487,7 @@ import os
                 let now = NSPasteboard.general.string(forType: .string) ?? ""
                 let holds = now == earlier ? "what was there before" : now.contains("quick brown") ? "the dictation" : "something else"
                 print("\(label): certainly no text field: \(field.isCertainlyNoTextField ? "yes" : "no") · pill \"\(said)\" · clipboard holds \(holds)")
-                let isTypedInto = ["text field", "editor"].contains { target.name.hasSuffix($0) }
-                let isPassword = target.name == "password field"
+                let isTypedInto = ["text field", "password field", "editor"].contains { target.name.hasSuffix($0) }
                 let copied = said.hasPrefix("Copied too") || said.hasPrefix("Nowhere to paste")
                 // A browser that doesn't say what has the focus is unsure: the text counts as pasted, as before.
                 if isPage, !isTypedInto, said.hasPrefix("Pasted") {
@@ -502,7 +500,7 @@ import os
                 report("\(label): the clipboard is right", holds == (isTypedInto && restore ? "what was there before" : "the dictation"))
                 report(
                     "\(label): the pill is right",
-                    isTypedInto ? said.hasPrefix("Pasted") : isPassword ? said == "Password field. Copied instead." : copied)
+                    isTypedInto ? said.hasPrefix("Pasted") : copied)
                 target.shut()
                 try? await Task.sleep(for: .seconds(1))
             }

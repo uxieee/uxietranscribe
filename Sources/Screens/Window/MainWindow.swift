@@ -37,9 +37,9 @@ import SwiftUI
         self.pages = pages
         history = HistoryModel(store: store, app: model)
         self.models = ModelsModel(store: models, settings: settings)
-        self.files = FilesModel(library: library, actions: files)
+        self.files = FilesModel(library: library, actions: files, settings: settings)
         self.speakers = SpeakersModel(speakers)
-        self.meetings = MeetingsModel(library: library, actions: meetings, showsVideo: showsVideo)
+        self.meetings = MeetingsModel(library: library, actions: meetings, showsVideo: showsVideo, settings: settings)
         let root = Root(
             place: place, pages: pages, files: self.files, meetings: self.meetings, speakers: self.speakers, model: model, history: history, store: store, models: self.models,
             settings: settings, microphones: microphones,
@@ -186,6 +186,15 @@ private struct Root: View {
                 .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.92)))
                 .zIndex(1)
             }
+            if place.page == .files, files.deleting != nil {
+                Question(title: "Delete this text?", detail: "Your file stays where it is.", answer: "Delete") {
+                    files.delete()
+                } no: {
+                    files.deleting = nil
+                }
+                .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.92)))
+                .zIndex(1)
+            }
         }
         .background(Sky())
         .tint(Color.voice)
@@ -193,6 +202,7 @@ private struct Root: View {
         .animation(Motion.when(reduceMotion, Motion.page), value: place.page)
         .animation(Motion.when(reduceMotion, Motion.row), value: history.asksToDeleteAll)
         .animation(Motion.when(reduceMotion, Motion.row), value: meetings.deleting)
+        .animation(Motion.when(reduceMotion, Motion.row), value: files.deleting)
         .animation(Motion.when(reduceMotion, Motion.row), value: speakers.asking)
         .animation(Motion.when(reduceMotion, Motion.row), value: speakers.sameName)
         .animation(Motion.when(reduceMotion, Motion.row), value: speakers.replacing)

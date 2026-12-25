@@ -1,0 +1,116 @@
+<p align="center"><img src="assets/icon.png" width="112" alt="uxietranscribe's icon"></p>
+
+<h1 align="center">Talk. Your Mac types.</h1>
+
+<p align="center">You talk a lot faster than you type. So press a key, say what you mean, and there it is, right where your cursor is. Emails, messages, notes, that long reply you've been putting off. It writes up your meetings too, and tells you who said what.</p>
+
+<p align="center">Free. No account. Your voice never leaves your Mac.</p>
+
+<h3 align="center"><a href="https://github.com/uxieee/uxietranscribe/releases/latest">Download uxietranscribe for Mac</a></h3>
+
+<p align="center"><sub>Needs macOS 27 and Apple silicon</sub></p>
+
+![Pressing fn, talking, and the words appearing in a note](assets/dictate.gif)
+
+## Write as fast as you talk
+
+Tap **fn**. Say it the way you'd say it to a person. Tap **fn** again, and your words are in the email, chat or document you already had open. Nothing to switch to, nothing to paste.
+
+- **No more "um".** It drops the ums, the uhs and the little stumbles, like "the the".
+- **Changed your mind?** Hit **Esc**. Nothing gets pasted, and your words are still saved, just in case.
+- **Need it again?** Your last 3 texts are one click away in the menu bar.
+
+<p align="center"><img src="assets/menu-bar.png" width="520" alt="The window in the menu bar with the last texts"></p>
+
+## Be in the meeting, not in your notes
+
+Click **Record meeting** and just listen. No bot joins your call, and nobody has to let anything in. Once it's over, your Mac writes the whole conversation down.
+
+Missed something? Click the line and jump straight to that moment in the recording.
+
+![A meeting's text, and clicking a line to jump to that moment](assets/meeting.gif)
+
+## Know who said what
+
+"Speaker 2" isn't much help a week later. Give a voice a name once, and the app can recognise it in your next meeting. If it thinks it knows someone, it puts a question mark behind the name until you say yes.
+
+Turn it on under Settings, Speakers.
+
+![Clicking "Speaker 2" and typing a name](assets/names.gif)
+
+> Let people know you're recording. It's good manners, and in many places it's the law.
+
+## Read it instead of listening to it
+
+A voice note. An interview. That hour-long video you don't want to sit through. Drop the file in and get the text, ready to copy or save.
+
+![A file dropped on the page and its text](assets/files.gif)
+
+## What you say stays with you
+
+There's no server on the other end. Your voice is turned into text on your own Mac, and the sound of a dictation is never saved.
+
+The app goes online for two things only: to download its speech models, and to see whether there's a new version. You can switch the second one off.
+
+## Start talking
+
+1. **[Download it](https://github.com/uxieee/uxietranscribe/releases/latest)** and drag it to Applications.
+2. Open it. The first time, macOS will stop it, because this is a free app that isn't registered with Apple.
+3. Go to **System Settings, Privacy & Security** and click **Open Anyway**.
+
+Setup walks you through the rest. Then press **fn** and say something.
+
+<p align="center"><img src="assets/open-anyway.png" width="560" alt="Where Open Anyway is"></p>
+
+## What you need
+
+- macOS 27
+- A Mac with Apple silicon (M1 or newer)
+- About 630 MB of free space for the speech model, plus room for any meetings you record
+- Internet for the first download of the model
+- English: the app does not transcribe other languages
+
+## Good to know
+
+- The app sits in the menu bar at the top of the screen. It starts when you log in; you can turn that off under Settings, App.
+- In Settings you can change the key, or switch to holding it while you talk.
+- The switch for who said what is called **Tell speakers apart**. Turning it on downloads 22 MB once.
+- The app does not paste into a password field. The text stays in your history and on the clipboard.
+- The **Open Anyway** button is there for about an hour after macOS stops the app, and asks for your Mac password.
+- Keep someone's voice under a name only if they are fine with it.
+
+## Why it asks for permissions
+
+- **Microphone**: to hear you while you dictate or record a meeting.
+- **System & App Protection Override** (called Accessibility on older macOS): to notice your shortcut key and to paste the text. macOS shows a strong warning, because this permission lets an app control your Mac. Choose full access, then relaunch the app when it asks.
+- **The Mac's sound**: asked the first time you record a meeting, to record the other people in the call.
+
+## What it stores, and where
+
+Everything is in your Library folder, under `Application Support/uxietranscribe`.
+
+- **Dictations**: the text of your last 5 only. Older ones are deleted. The sound of a dictation is never saved.
+- **Totals**: how many words and minutes you have dictated, without any text.
+- **Meetings**: the sound and the text, until you delete the meeting. Deleting removes both from your Mac. The sound is in the `Meetings` folder.
+- **Files**: the text, the name and where the file is. The app does not copy or change your file.
+- **Names and voices**: if you name a speaker and leave **Remember voices** on, the app keeps the name and numbers that describe the voice, not the sound, in the `People` folder. You can forget people under Settings, Speakers.
+- **Speech models**: in the `Models` folder.
+
+If you use Time Machine, its backups include your texts and file names, with the names you gave speakers in them, but not the sound of meetings or the saved voices. A text you deleted can still be in an older backup.
+
+Your settings are kept by macOS under `com.xanderroque.uxietranscribe`.
+
+## Update
+
+When there is a new version, the app says so. Click **Download**, get the new `.dmg`, quit uxietranscribe, and drag the new app onto Applications, replacing the old one. macOS stops the new version once too: click **Open Anyway** again. Your settings and history stay. The app never updates itself.
+
+## Remove
+
+1. Quit uxietranscribe.
+2. Drag it from Applications to the Trash.
+3. To remove what it stored, also delete the folder `Application Support/uxietranscribe` in your Library. In Finder, choose **Go**, **Go to Folder**, and type `~/Library/Application Support`. This deletes your history, meetings and voices.
+4. In System Settings, Privacy & Security, you can remove uxietranscribe from the permission lists.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The app uses other people's work, listed in [NOTICES.md](NOTICES.md).

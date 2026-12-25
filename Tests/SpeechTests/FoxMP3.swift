@@ -1,0 +1,43 @@
+/// A generated voice saying "The quick brown fox", because macOS can't write mp3. Made with
+/// `say -v Samantha -o a.aiff "The quick brown fox"` and `ffmpeg -i a.aiff -ac 1 -ar 16000 -b:a 16k -map_metadata -1 fox.mp3`.
+let foxMP3 = """
+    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
+    qqqqqqqqqqqqqqqqqqqq
+    """

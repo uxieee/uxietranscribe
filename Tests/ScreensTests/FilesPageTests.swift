@@ -1,0 +1,603 @@
+import AppKit
+import Contracts
+import CryptoKit
+import Speech
+import Foundation
+import Storage
+import SwiftUI
+import Testing
+
+@testable import Screens
+
+@MainActor @Suite(.timeLimit(.minutes(5))) struct FilesPageTests {
+    final class Calls {
+        var added: [[URL]] = []
+        var cancelled: [UUID] = []
+        var retried: [UUID] = []
+        var deleted: [UUID] = []
+        var renamed: [(UUID, String)] = []
+        var names: [String] { renamed.map(\.1) }
+    }
+
+    static func file(_ name: String = "talk.mp4", _ state: WorkState = .done, text: String = "Made-up file text") -> FileText {
+        FileText(id: UUID(), url: URL(filePath: "/Made Up/\(name)"), addedAt: Date(), state: state, text: text)
+    }
+
+    func page(_ files: [FileText], pasteboard: NSPasteboard = .withUniqueName()) -> (FilesModel, Calls) {
+        let library = Library()
+        library.files = files
+        let calls = Calls()
+        let actions = FileActions(
+            add: { calls.added.append($0) }, cancel: { calls.cancelled.append($0) },
+            retry: { calls.retried.append($0) }, delete: { calls.deleted.append($0) },
+            rename: { calls.renamed.append(($0, $1)) })
+        return (FilesModel(library: library, actions: actions, copier: Copier(pasteboard: pasteboard)), calls)
+    }
+
+    @Test func everyStateHasItsButtons() {
+        #expect(FileRow.buttons(.waiting) == [.cancel])
+        #expect(FileRow.buttons(.working(0.4)) == [.cancel])
+        #expect(FileRow.buttons(.done) == [.copy, .save, .delete])
+        #expect(FileRow.buttons(.failed("x")) == [.retry, .delete])
+        // Words an earlier try left can still be taken away.
+        #expect(FileRow.buttons(.failed("x"), hasText: true) == [.retry, .copy, .save, .delete])
+    }
+
+    @Test func theButtonsDoWhatTheySay() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let one = Self.file(text: "Made-up result")
+        let (model, calls) = page([one], pasteboard: pasteboard)
+        model.press(.cancel, on: one)
+        model.press(.retry, on: one)
+        model.press(.delete, on: one)
+        model.press(.copy, on: one)
+        #expect(calls.cancelled == [one.id])
+        #expect(calls.retried == [one.id])
+        #expect(calls.deleted == [one.id])
+        #expect(pasteboard.string(forType: .string) == "Made-up result")
+        #expect(model.copier.label(for: one.id) == "Copied")
+    }
+
+    @Test func aRowSaysWhereItStands() {
+        func line(_ state: WorkState, waits: Bool = false) -> String {
+            FileRow.line(Self.file("a.mp3", state, text: "First part.\n\nSecond part."), waitsForModel: waits)
+        }
+        #expect(line(.waiting) == "Waiting")
+        #expect(line(.waiting, waits: true) == "Waiting for a model")
+        #expect(line(.working(0.384)) == "Transcribing, 38%")
+        // A finished one says when, and nothing of its text, however long.
+        #expect(line(.done) == "Today")
+        // A model that is missing only matters to what waits.
+        #expect(line(.done, waits: true) == "Today")
+    }
+
+    @Test(arguments: [
+        "The file is no longer there.", "This file can't be opened.", "There is no sound in this file.",
+        "Stopped when the app quit.",
+    ])
+    func errorsArePlain(sentence: String) {
+        #expect(FileRow.line(Self.file("a.mp3", .failed(sentence)), waitsForModel: false) == sentence)
+    }
+
+    /// Read off the drawn page, state by state.
+    @Test(arguments: [
+        (WorkState.waiting, ["Waiting", "Cancel"], ["Copy", "Delete"]),
+        (.working(0.38), ["Transcribing with Parakeet Ultra", "38%", "Cancel"], ["Copy", "Delete"]),
+        (.done, ["Made-up file text", "Copy", "Save", "Rename", "Delete"], ["Cancel", "Try again"]),
+        (.failed("The file is no longer there."), ["The file is no longer there.", "Try again", "Delete"], ["Copy", "Cancel"]),
+    ] as [(WorkState, [String], [String])])
+    func thePageShowsEachState(state: WorkState, there: [String], missing: [String]) async throws {
+        let (model, _) = page([Self.file("talk.mp4", state, text: state == .done ? "Made-up file text" : "")])
+        let drawn = Drawn(
+            FilesPage(model: model, settings: SettingsStore(defaults: MemoryDefaults())), width: 1_080, height: 640)
+        defer { drawn.close() }
+        try await drawn.read()
+        for words in there + ["talk.mp4", "Add files"] { #expect(drawn.shows(words), "\(words): \(drawn.lines.map(\.text))") }
+        for words in missing { #expect(!drawn.shows(words), "\(words)") }
+    }
+
+    /// A long name keeps its end, where the kind of file is.
+    @Test func aLongNameInTheListIsCutInTheMiddle() async throws {
+        let (model, _) = page([Self.file("made-up-recording-of-the-whole-weekly-planning-call-final.mp4")])
+        let drawn = Drawn(
+            FilesPage(model: model, settings: SettingsStore(defaults: MemoryDefaults())), width: 1_080, height: 640)
+        defer { drawn.close() }
+        try await drawn.read()
+        // The list is at the left; the card shows the whole name.
+        let row = try #require(
+            drawn.lines.filter { $0.text.hasPrefix("made-up") }.min { $0.at.x < $1.at.x }, "\(drawn.lines.map(\.text))")
+        #expect(row.text.hasSuffix("mp4"), "\(row.text)")
+    }
+
+    @Test func withNoFilesThePageAsksForOne() async throws {
+        let (model, _) = page([])
+        let drawn = Drawn(
+            FilesPage(model: model, settings: SettingsStore(defaults: MemoryDefaults())), width: 820, height: 492)
+        defer { drawn.close() }
+        try await drawn.read()
+        for words in ["Drop a video or audio file here", "Choose a file"] { #expect(drawn.shows(words), "\(words)") }
+        #expect(!drawn.shows("Add files"))
+        // While one is over the page it says what letting go does, also when there are files.
+        model.library.files = [Self.file()]
+        model.isTargeted = true
+        for _ in 0..<50 where !drawn.shows("Drop it to transcribe") {
+            try await Task.sleep(for: .milliseconds(100))
+            try await drawn.read()
+        }
+        #expect(drawn.shows("Drop it to transcribe"), "\(drawn.lines.map(\.text))")
+    }
+
+    @Test func eachFailureHasItsOwnHelp() {
+        let failures = [
+            "The file is no longer there.", "This file can't be opened.", "There is no sound in this file.",
+            "Couldn't transcribe this file.",
+        ]
+        let help = failures.compactMap(FilesPage.help)
+        #expect(help.count == 4 && Set(help).count == 4)
+        // Only a missing file asks to be put back.
+        #expect(help.filter { $0.contains("Put it back") } == [help[0]])
+    }
+
+    /// A second try that failed leaves the first one's words, with what went wrong above them.
+    @Test func aFailedSecondTryKeepsTheOldText() async throws {
+        let (model, calls) = page([Self.file("talk.mp4", .failed("Couldn't transcribe this file."), text: "Made-up older words")])
+        let drawn = Drawn(
+            FilesPage(model: model, settings: SettingsStore(defaults: MemoryDefaults())), width: 820, height: 492)
+        defer { drawn.close() }
+        try await drawn.read()
+        for words in ["Made-up older words", "Couldn't transcribe", "Try again", "Copy", "Save"] {
+            #expect(drawn.shows(words), "\(words)")
+        }
+        try drawn.click("Try again")
+        await eventually { !calls.retried.isEmpty }
+        #expect(calls.retried.count == 1)
+    }
+
+    @Test func theChosenItemStaysChosen() {
+        let (one, two) = (Self.file("one.mp3"), Self.file("two.mp3", .working(0.2)))
+        let (model, _) = page([one, two])
+        model.select(two.id)
+        model.library.files[1].state = .done
+        model.library.files.insert(Self.file("new.mp3"), at: 0)
+        model.library.files[2].name = "Made-up name"
+        #expect(model.shown?.id == two.id)
+    }
+
+    @Test func aDeletedItemChoosesItsNeighbour() {
+        let files = ["a.mp3", "b.mp3", "c.mp3"].map { Self.file($0) }
+        let (model, _) = page(files)
+        model.select(files[1].id)
+        model.press(.delete, on: files[1])
+        model.library.files.remove(at: 1)
+        #expect(model.shown?.id == files[2].id)
+        // The last one: the one above.
+        model.press(.delete, on: files[2])
+        model.library.files.removeLast()
+        #expect(model.shown?.id == files[0].id)
+    }
+
+    @Test func saveSuggestsTheSameNameAsTxt() {
+        #expect(FilesModel.suggestedName(URL(filePath: "/Made Up/talk.mp4")) == "talk.txt")
+        #expect(FilesModel.suggestedName(URL(filePath: "/Made Up/notes v1.2.m4a")) == "notes v1.2.txt")
+        #expect(FilesModel.suggestedName(URL(filePath: "/Made Up/noextension")) == "noextension.txt")
+    }
+
+    @Test func savingWritesTheText() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "uxie-save-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (model, _) = page([])
+        let target = folder.appending(path: "talk.txt")
+        model.save("Made-up café text", to: target)
+        #expect(try String(contentsOf: target, encoding: .utf8) == "Made-up café text")
+        #expect(model.message == nil)
+        model.save("x", to: folder.appending(path: "missing/talk.txt"))
+        #expect(model.message == FilesModel.notSaved)
+    }
+
+    /// The same text view as on Home: plain copies, and Delete on a right click.
+    @Test func anOpenFileTextIsSelectableAsPlainText() async throws {
+        let done = Self.file("a.mp3", text: "Made-up words")
+        let (model, calls) = page([done])
+        let drawn = Drawn(
+            FilesPage(model: model, settings: SettingsStore(defaults: MemoryDefaults())), width: 700, height: 420)
+        defer { drawn.close() }
+        try await drawn.read()
+        let text = try #require(drawn.find(MenuTextView.self).first)
+        #expect(text.string == "Made-up words")
+        #expect(!text.isRichText)
+        text.onDelete()
+        #expect(calls.deleted == [done.id])
+    }
+
+    /// A long text with paragraphs, at several window widths: the view is tall enough for its last line.
+    @Test(arguments: [632, 700, 792, 908, 1_150] as [CGFloat])
+    func theWholeOfALongTextShows(width: CGFloat) async throws {
+        let sentences = (0..<200).map { n in
+            "Made-up sentence number \(n) that goes on for some fifteen words so it looks like real speech."
+                + (n % 3 == 2 ? "\n\n" : " ")
+        }
+        let done = Self.file("a.mp3", text: sentences.joined() + "THE END")
+        let (model, _) = page([done])
+        let drawn = Drawn(
+            FilesPage(model: model, settings: SettingsStore(defaults: MemoryDefaults())), width: width, height: 690)
+        defer { drawn.close() }
+        try await drawn.read()
+        let view = try #require(drawn.find(MenuTextView.self).first)
+        #expect(view.frame.height >= Self.heightNeeded(view) - 1, "\(view.frame.height) at \(view.frame.width)")
+        // The text takes the card, beside the list. With a mouse, macOS keeps a scroll bar's room free as well.
+        let style = NSScroller.preferredScrollerStyle
+        let bar = style == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: style) : 0
+        #expect(view.frame.width > width - 244 - 120 - bar, "\(view.frame.width) of \(width)")
+    }
+
+    /// Where the view itself puts the end of its last line.
+    static func heightNeeded(_ view: NSTextView) -> CGFloat {
+        if let layout = view.textLayoutManager {
+            layout.ensureLayout(for: layout.documentRange)
+            var end: CGFloat = 0
+            layout.enumerateTextLayoutFragments(from: layout.documentRange.endLocation, options: [.reverse, .ensuresLayout]) {
+                end = $0.layoutFragmentFrame.maxY
+                return false
+            }
+            return end
+        }
+        guard let layout = view.layoutManager, let container = view.textContainer else { return .infinity }
+        layout.ensureLayout(for: container)
+        return layout.usedRect(for: container).maxY
+    }
+
+    @Test func droppingSeveralAddsAll() {
+        let (model, calls) = page([])
+        let urls = [URL(filePath: "/Made Up/a.mp3"), URL(filePath: "/Made Up/b.mp4"), URL(filePath: "/Made Up/c.wav")]
+        #expect(model.add(urls))
+        #expect(calls.added == [urls])
+        #expect(model.message == nil)
+    }
+
+    @Test func aFolderIsRefused() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "uxie-drop-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (model, calls) = page([])
+        #expect(!model.add([folder]))
+        #expect(calls.added.isEmpty)
+        #expect(model.message == "Choose a video or audio file.")
+        // The files dropped with it are still added.
+        let file = URL(filePath: "/Made Up/a.mp3")
+        #expect(model.add([folder, file]))
+        #expect(calls.added == [[file]])
+        #expect(model.message == "Choose a video or audio file.")
+        // The next good drop clears the message. A web address is not a file.
+        #expect(model.add([file]))
+        #expect(model.message == nil)
+        #expect(!model.add([URL(string: "https://example.com/a.mp3")!]))
+    }
+
+    /// The gallery's buttons act on a made-up queue, so they can be tried by hand.
+    @Test func theGalleryQueueAddsCancelsRetriesAndDeletes() async {
+        let queue = MadeUpQueue()
+        let model = FilesModel(library: queue.library, actions: queue.actions)
+        let before = queue.library.files.count
+        model.add([URL(filePath: "/Made Up/new.mp3")])
+        #expect(queue.library.files.count == before + 1)
+        let added = queue.library.files[0]
+        model.press(.cancel, on: added)
+        #expect(queue.library.files.count == before)
+        let failed = queue.library.files.last!
+        model.press(.retry, on: failed)
+        await eventually { queue.library.files.last?.state != failed.state }
+        #expect(queue.library.files.last?.state != failed.state)
+        model.press(.delete, on: failed)
+        #expect(queue.library.files.count == before - 1)
+    }
+
+    /// The drag AppKit would hand the window: a real pasteboard, at the middle of the page.
+    @MainActor private final class Drag: NSObject, @MainActor NSDraggingInfo {
+        let draggingPasteboard = NSPasteboard.withUniqueName()
+        let draggingDestinationWindow: NSWindow?
+        let draggingLocation: NSPoint
+        let draggingSourceOperationMask: NSDragOperation = .copy
+        var draggedImageLocation: NSPoint { draggingLocation }
+        let draggedImage: NSImage? = nil
+        let draggingSource: Any? = nil
+        let draggingSequenceNumber = 1
+        var draggingFormation: NSDraggingFormation = .default
+        var animatesToDestination = false
+        var numberOfValidItemsForDrop = 1
+        let springLoadingHighlight: NSSpringLoadingHighlight = .none
+
+        init(_ urls: [URL], in window: NSWindow) {
+            draggingDestinationWindow = window
+            draggingLocation = NSPoint(x: window.frame.width * 0.6, y: window.frame.height * 0.4)
+            super.init()
+            draggingPasteboard.writeObjects(urls as [NSURL])
+        }
+
+        func slideDraggedImage(to screenPoint: NSPoint) {}
+        func enumerateDraggingItems(
+            options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+            searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+            using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+        ) {}
+        func resetSpringLoading() {}
+    }
+
+    @Test func aDropAnywhereOnFilesWorks() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "uxie-drag-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: "made-up.mp3")
+        try Data("made up".utf8).write(to: file)
+        let calls = Calls()
+        let main = MainWindow(
+            model: AppModel(), store: nil, models: .init(root: folder),
+            settings: SettingsStore(defaults: MemoryDefaults()), microphones: { [] }, pages: Set(Page.allCases),
+            library: Library(), files: FileActions(add: { calls.added.append($0) }))
+        defer { main.window.close() }
+        main.place.page = .files
+        // Off the screen: nothing shows and nothing takes the keyboard.
+        main.window.setFrameOrigin(NSPoint(x: -6_000, y: 200))
+        main.window.orderFrontRegardless()
+        func targets(_ view: NSView) -> [NSView] {
+            (view.registeredDraggedTypes.isEmpty ? [] : [view]) + view.subviews.flatMap(targets)
+        }
+        let content = try #require(main.window.contentView)
+        await eventually { !targets(content).isEmpty }
+        let target = try #require(targets(content).first, "nothing takes a drop")
+        let drag = Drag([file], in: main.window)
+        defer { drag.draggingPasteboard.releaseGlobally() }
+        #expect(target.draggingEntered(drag) != [])
+        #expect(target.draggingUpdated(drag) != [])
+        #expect(target.prepareForDragOperation(drag))
+        #expect(target.performDragOperation(drag))
+        await eventually { !calls.added.isEmpty }
+        #expect(calls.added.map { $0.map(\.lastPathComponent) } == [["made-up.mp3"]])
+    }
+
+    /// The page in a window that has the keyboard, so its button puts the panel on that window, far off the screen.
+    private func keyPage(_ model: FilesModel) async throws -> Drawn {
+        let drawn = Drawn(
+            FilesPage(model: model, settings: SettingsStore(defaults: MemoryDefaults())), width: 790, height: 640,
+            takesKey: true)
+        drawn.window.makeKey()
+        // Without this the panel would open in the middle of the screen.
+        try #require(NSApp.keyWindow === drawn.window)
+        try await drawn.read()
+        return drawn
+    }
+
+    @Test(.enabled(if: panelChecks), .keyWindow) func theChooseBoxBringsUpTheOpenWindow() async throws {
+        let (model, calls) = page([])
+        let drawn = try await keyPage(model)
+        defer { drawn.close() }
+        try drawn.click("Choose a file")
+        let panel = try #require(drawn.window.attachedSheet as? NSOpenPanel)
+        #expect(panel.allowsMultipleSelection)
+        #expect(!panel.canChooseDirectories)
+        #expect(panel.allowedContentTypes == [.audiovisualContent])
+        await cancel(panel, on: drawn.window)
+        #expect(calls.added.isEmpty)
+    }
+
+    /// Cancelled, never saved: the window starts in the user's Documents and a test can't move it.
+    @Test(.enabled(if: panelChecks), .keyWindow) func saveToFileBringsUpTheSaveWindow() async throws {
+        let (model, _) = page([Self.file("talk.mp4", text: "Made-up result")])
+        let drawn = try await keyPage(model)
+        defer { drawn.close() }
+        try drawn.click("Save")
+        await eventually { drawn.window.attachedSheet != nil }
+        let panel = try #require(drawn.window.attachedSheet as? NSSavePanel)
+        #expect(panel.nameFieldStringValue == "talk.txt")
+        #expect(panel.allowedContentTypes == [.plainText])
+        await cancel(panel, on: drawn.window)
+        #expect(model.message == nil)
+    }
+
+    // MARK: Renaming
+
+    /// The page with one file, in a window that can be typed in, far off the screen.
+    private func renaming(_ file: FileText) async throws -> (FilesModel, Calls, Drawn) {
+        let (model, calls) = page([file])
+        let drawn = try await keyPage(model)
+        return (model, calls, drawn)
+    }
+
+    /// A real double click on those words, and the name field it brings up.
+    private func doubleClick(_ words: String, on drawn: Drawn) async throws -> NSTextView {
+        // The row's name, on the left: the card shows the same one as its title.
+        let line = try #require(
+            drawn.lines.filter { $0.text.localizedCaseInsensitiveContains(words) }.min { $0.at.x < $1.at.x }, "\(words)")
+        try drawn.click(at: line.at, count: 1)
+        try drawn.click(at: line.at, count: 2)
+        await eventually { drawn.window.firstResponder is NSTextView }
+        return try #require(drawn.window.firstResponder as? NSTextView, "no name field")
+    }
+
+    private func type(_ words: String, in field: NSTextView) {
+        field.selectAll(nil)
+        field.insertText(words, replacementRange: field.selectedRange())
+    }
+
+    private func press(_ key: UInt16, _ characters: String, on drawn: Drawn) throws {
+        drawn.window.sendEvent(
+            try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: drawn.window.windowNumber, context: nil, characters: characters,
+                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: key)))
+    }
+
+    @Test(.keyWindow, arguments: [WorkState.waiting, .working(0.3), .done, .failed("This file can't be opened.")])
+    func aFileCanBeRenamed(state: WorkState) async throws {
+        let file = Self.file("talk.mp4", state, text: "Made-up result")
+        let (model, calls, drawn) = try await renaming(file)
+        defer { drawn.close() }
+        let field = try await doubleClick("talk.mp4", on: drawn)
+        #expect(field.string == "talk.mp4")
+        type("Made-up interview", in: field)
+        // A step of progress meanwhile leaves what is typed.
+        if case .working = state { model.library.files[0].state = .working(0.7) }
+        try await drawn.read()
+        #expect(drawn.shows("Made-up interview"))
+        try press(36, "\r", on: drawn)
+        await eventually { !calls.renamed.isEmpty }
+        #expect(calls.names == ["Made-up interview"])
+        #expect(calls.renamed.first?.0 == file.id)
+        #expect(model.renaming == nil)
+        #expect(model.shown?.id == file.id)
+    }
+
+    @Test(.keyWindow) func escLeavesTheNameAsItWas() async throws {
+        let (model, calls, drawn) = try await renaming(Self.file("talk.mp4"))
+        defer { drawn.close() }
+        let field = try await doubleClick("talk.mp4", on: drawn)
+        type("Made-up interview", in: field)
+        try press(53, "\u{1b}", on: drawn)
+        await eventually { model.renaming == nil }
+        #expect(model.renaming == nil)
+        #expect(calls.renamed.isEmpty)
+        try await drawn.read()
+        #expect(drawn.shows("talk.mp4"))
+        #expect(!drawn.shows("Made-up interview"))
+    }
+
+    @Test(.keyWindow) func aSingleClickOnARowChoosesIt() async throws {
+        let (model, calls) = page([Self.file("talk.mp4"), Self.file("other.mp3")])
+        let drawn = try await keyPage(model)
+        defer { drawn.close() }
+        try drawn.click("other.mp3")
+        await eventually { model.shown?.url.lastPathComponent == "other.mp3" }
+        #expect(model.shown?.url.lastPathComponent == "other.mp3")
+        #expect(model.renaming == nil)
+        #expect(calls.renamed.isEmpty)
+    }
+
+    /// The buttons VoiceOver is given, by the name it reads out. SwiftUI's own elements answer the calls without
+    /// declaring the protocol, so they are asked by name.
+    private func spokenButtons(_ element: NSObject, depth: Int = 0) -> [(name: String, press: () -> Void)] {
+        func ask(_ name: String) -> Any? {
+            let selector = NSSelectorFromString(name)
+            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+        }
+        let children = depth > 40 ? [] : (ask("accessibilityChildren") as? [NSObject] ?? [])
+        let below = children.flatMap { spokenButtons($0, depth: depth + 1) }
+        guard ask("accessibilityRole") as? String == NSAccessibility.Role.button.rawValue else { return below }
+        let name = ask("accessibilityLabel") as? String ?? ask("accessibilityTitle") as? String ?? ""
+        return [(name, { _ = element.perform(NSSelectorFromString("accessibilityPerformPress")) })] + below
+    }
+
+    /// A row is a button, for VoiceOver and the keyboard.
+    @Test func voiceOverCanChooseARow() async throws {
+        let (model, _) = page([Self.file("talk.mp4"), Self.file("other.mp3")])
+        let drawn = Drawn(
+            FilesPage(model: model, settings: SettingsStore(defaults: MemoryDefaults())), width: 820, height: 640)
+        defer { drawn.close() }
+        // What VoiceOver turns on, which makes SwiftUI describe itself.
+        VoiceOver.on()
+        defer { VoiceOver.off() }
+        try await drawn.read()
+        let content = try #require(drawn.window.contentView)
+        let buttons = spokenButtons(content)
+        let row = try #require(
+            buttons.first { $0.name.hasPrefix("other.mp3") }, "no button by that name: \(buttons.map(\.name))")
+        row.press()
+        await eventually { model.shown?.url.lastPathComponent == "other.mp3" }
+        #expect(model.shown?.url.lastPathComponent == "other.mp3")
+    }
+
+    @Test func aRightClickOffersRename() async throws {
+        let (model, _) = page([Self.file("talk.mp4")])
+        let drawn = Drawn(
+            FilesPage(model: model, settings: SettingsStore(defaults: MemoryDefaults())), width: 790, height: 640)
+        defer { drawn.close() }
+        try await drawn.read()
+        let name = try #require(drawn.lines.filter { $0.text.contains("talk.mp4") }.min { $0.at.x < $1.at.x })
+        let click = try #require(
+            NSEvent.mouseEvent(
+                with: .rightMouseDown, location: name.at, modifierFlags: [], timestamp: 0,
+                windowNumber: drawn.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        // Asked the way a click asks: the view under the pointer, then the ones it lies in.
+        var under: NSView? = drawn.window.contentView?.hitTest(name.at)
+        while let view = under, view.menu(for: click) == nil { under = view.superview }
+        let menu = try #require(under?.menu(for: click), "no menu")
+        let item = try #require(menu.items.firstIndex { $0.title == "Rename" })
+        menu.performActionForItem(at: item)
+        await eventually { model.renaming != nil }
+        #expect(model.renaming == model.library.files[0].id)
+        #expect(model.newName == "talk.mp4")
+    }
+
+    @Test func anEmptyNameGivesTheFilesOwnNameBack() {
+        var file = Self.file("talk.mp4")
+        file.name = "Made-up interview"
+        let (model, calls) = page([file])
+        // Emptied, spaces only, or typed back to what the file is called.
+        for typed in ["", "   ", "talk.mp4"] {
+            model.startRenaming(file)
+            #expect(model.newName == "Made-up interview")
+            model.newName = typed
+            model.keepName()
+        }
+        #expect(calls.names == ["", "", ""])
+        model.startRenaming(file)
+        model.newName = "  Another name  "
+        model.keepName()
+        #expect(calls.names.last == "Another name")
+    }
+
+    @Test func saveSuggestsTheNewName() {
+        var file = Self.file("talk.mp4")
+        #expect(FilesModel.suggestedName(file) == "talk.txt")
+        file.name = "Made-up interview"
+        #expect(FilesModel.suggestedName(file) == "Made-up interview.txt")
+        file.name = "Call 3/4: notes"
+        #expect(FilesModel.suggestedName(file) == "Call 3-4. notes.txt")
+    }
+
+    /// Through the page's model and the database, with a real file beside it.
+    @Test func theFileOnTheDiskKeepsItsName() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "uxie-rename-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "talk.mp3")
+        try Data("made-up sound".utf8).write(to: url)
+        let store = try Store(url: folder.appending(path: "data.sqlite"), calendar: { .current })
+        let file = FileText(id: UUID(), url: url, addedAt: Date(), state: .done, text: "Made-up result")
+        let library = Library()
+        library.files = [file]
+        let model = FilesModel(
+            library: library,
+            actions: FileActions(rename: { id, name in
+                var renamed = file
+                renamed.name = name
+                try? store.save(renamed)
+            }))
+        func checksum() throws -> String {
+            SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
+        }
+        let before = try checksum()
+        model.startRenaming(file)
+        model.newName = "Made-up interview"
+        model.keepName()
+        print("checksum of talk.mp3 before \(before) after \(try checksum())")
+        #expect(try checksum() == before)
+        #expect(try store.files().first?.title == "Made-up interview")
+        #expect(try store.files().first?.url.lastPathComponent == "talk.mp3")
+        #expect(try Data(contentsOf: url) == Data("made-up sound".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix("mp3") } == ["talk.mp3"])
+    }
+
+    /// The window shows the page, and the panel's button opens it.
+    @Test(.keyWindow) func theFilesPageOpensInTheWindow() throws {
+        let main = MainWindow(
+            model: AppModel(), store: nil, models: .init(root: FileManager.default.temporaryDirectory),
+            settings: SettingsStore(defaults: MemoryDefaults()), microphones: { [] }, pages: Set(Page.allCases),
+            library: Library(), files: FileActions())
+        defer { main.window.close() }
+        main.show(.files)
+        #expect(main.page == .files)
+        #expect(main.window.title == "Files")
+    }
+}

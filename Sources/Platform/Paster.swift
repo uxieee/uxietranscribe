@@ -1,0 +1,220 @@
+import AppKit
+import Contracts
+
+/// Puts text into the app in front with ⌘V, then gives the clipboard back.
+@MainActor public final class Paster: Pasting {
+    private static let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    private static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    /// The clipboard is never given back sooner. A clipboard manager may read the text before the app in front does.
+    private static let shortestOffer = Duration.milliseconds(500)
+    /// If nobody has read the text by now, nobody will.
+    private static let longestOffer = Duration.seconds(3)
+    /// An app may read more than once for a single paste.
+    private static let pauseAfterReading = Duration.milliseconds(100)
+    /// How long the next text waits for this one to be read.
+    private static let longestWaitForLast = Duration.seconds(1)
+
+    private let pasteboard: NSPasteboard
+    private let sendPaste: () -> Void
+    private let field: () -> FocusedField
+    private let canPost: () -> Bool
+    private let isShortcutDown: () -> Bool
+    private let needsLeadingSpace: (Character?) -> Bool
+    private let canRead: () -> Bool
+    private let newContents: (NSPasteboard, NSPasteboard.ContentsOptions) -> Void
+
+    /// What to give back, and the clipboard's change count when it was taken.
+    private var original: ClipboardSnapshot?
+    private var originalCount: Int?
+    /// The change count after the app's own text went on. While it still matches, the clipboard is ours.
+    private var ownCount: Int?
+    /// The text on the clipboard, which knows whether it has been read.
+    private var offered: OfferedText?
+    private var restoring: Task<Void, Never>?
+
+    /// `isShortcutDown` should be false when the key is held for the next recording, so the paste doesn't wait for it.
+    public convenience init(
+        pasteboard: NSPasteboard, sendPaste: @escaping () -> Void, field: @escaping () -> FocusedField,
+        canPost: @escaping () -> Bool, isShortcutDown: @escaping () -> Bool,
+        needsLeadingSpace: @escaping (Character?) -> Bool
+    ) {
+        self.init(
+            pasteboard: pasteboard, sendPaste: sendPaste, field: field, canPost: canPost, isShortcutDown: isShortcutDown,
+            needsLeadingSpace: needsLeadingSpace, canRead: { pasteboard.accessBehavior != .alwaysDeny },
+            newContents: { $0.prepareForNewContents(with: $1) })
+    }
+
+    init(
+        pasteboard: NSPasteboard, sendPaste: @escaping () -> Void, field: @escaping () -> FocusedField,
+        canPost: @escaping () -> Bool, isShortcutDown: @escaping () -> Bool,
+        needsLeadingSpace: @escaping (Character?) -> Bool, canRead: @escaping () -> Bool,
+        newContents: @escaping (NSPasteboard, NSPasteboard.ContentsOptions) -> Void
+    ) {
+        self.pasteboard = pasteboard
+        self.sendPaste = sendPaste
+        self.field = field
+        self.canPost = canPost
+        self.isShortcutDown = isShortcutDown
+        self.needsLeadingSpace = needsLeadingSpace
+        self.canRead = canRead
+        self.newContents = newContents
+    }
+
+    public func prepare() {
+        let count = pasteboard.changeCount
+        // While the clipboard still holds our last text, what to give back is what was there before it.
+        guard count != ownCount, count != originalCount else { return }
+        original = canRead() ? ClipboardSnapshot(pasteboard) : nil
+        originalCount = count
+        ownCount = nil
+    }
+
+    public func paste(_ text: String, restore: Bool) async -> PasteResult {
+        await waitForLastText()
+        var target = field()
+        if target.isSecure { return copyInstead(text) }
+        guard canPost() else {
+            forget()
+            leave(text)
+            return .noPermission
+        }
+        if isShortcutDown() {
+            while isShortcutDown() { try? await Task.sleep(for: .milliseconds(5)) }
+            // The focus may have moved to another field during the wait.
+            target = field()
+            if target.isSecure { return copyInstead(text) }
+        }
+        if restore { prepare() }
+        offer(needsLeadingSpace(target.characterBefore) ? " " + text : text)
+        offered?.staysAnyway = target.isCertainlyNoTextField
+        offered?.spoken = text
+        sendPaste()
+        if !restore { original = nil }
+        finishLater()
+        return .pasted
+    }
+
+    /// A clipboard manager that ignores the transient marker also counts: from here it looks the same as the app in front.
+    public func outcome() async -> PasteOutcome {
+        guard let text = offered else { return .replaced }
+        // One that stays even when read is answered once it is there, so the answer is true.
+        while !text.isOver, text.staysAnyway || text.readAt == nil { try? await Task.sleep(for: .milliseconds(5)) }
+        if text.staysAnyway, text.readAt != nil { return text.isLeft ? .readAndLeft : .replaced }
+        if text.readAt != nil { return .read }
+        return text.isLeft ? .leftOnClipboard : .replaced
+    }
+
+    /// Nothing is pasted into a password field. The text is copied, to be pasted by hand where it belongs.
+    private func copyInstead(_ text: String) -> PasteResult {
+        forget()
+        leave(text, concealed: true)
+        return .secureField
+    }
+
+    /// Puts the text there for good, on this Mac only, as ordinary text that a clipboard manager keeps. A concealed
+    /// one it skips; ⌘V pastes it all the same.
+    private func leave(_ text: String, concealed: Bool = false) {
+        newContents(pasteboard, .currentHostOnly)
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        if concealed { item.setData(Data(), forType: Self.concealed) }
+        pasteboard.writeObjects([item])
+    }
+
+    /// Lets a slow app read the last text first, or it would get this one twice and lose the other.
+    private func waitForLastText() async {
+        let end = ContinuousClock.now + Self.longestWaitForLast
+        while let offered, offered.readAt == nil, pasteboard.changeCount == ownCount, .now < end {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Puts the text on the clipboard in a way that tells us when it is read.
+    private func offer(_ text: String) {
+        let offered = OfferedText(text)
+        write { $0.setDataProvider(offered, forTypes: [.string]) }
+        self.offered?.isOver = true
+        self.offered = offered
+    }
+
+    private func write(_ fill: (NSPasteboardItem) -> Void) {
+        newContents(pasteboard, .currentHostOnly)
+        let item = NSPasteboardItem()
+        item.setData(Data(), forType: Self.transient)
+        fill(item)
+        pasteboard.writeObjects([item])
+        ownCount = pasteboard.changeCount
+    }
+
+    private func finishLater() {
+        restoring?.cancel()
+        let sentAt = ContinuousClock.now
+        restoring = Task {
+            while !isFinished(sentAt: sentAt) {
+                try? await Task.sleep(for: .milliseconds(10))
+                if Task.isCancelled { return }
+            }
+            giveBack()
+            forget()
+        }
+    }
+
+    private func isFinished(sentAt: ContinuousClock.Instant) -> Bool {
+        let now = ContinuousClock.now
+        if pasteboard.changeCount != ownCount || now >= sentAt + Self.longestOffer { return true }
+        guard let readAt = offered?.readAt else { return false }
+        return now >= sentAt + Self.shortestOffer && now >= readAt + Self.pauseAfterReading
+    }
+
+    private func giveBack() {
+        // If something else was copied in the meantime, that stays.
+        guard pasteboard.changeCount == ownCount else { return }
+        if let offered, offered.readAt == nil || offered.staysAnyway {
+            // Nobody took it, or not into a text field: it stays, in place of what was there before. Without the
+            // space that was for the field, as it will be pasted somewhere else.
+            leave(offered.spoken ?? offered.text)
+            offered.isLeft = true
+        } else if let original {
+            // It may have been copied as this-Mac-only, which can't be read back, so keep it that way.
+            newContents(pasteboard, .currentHostOnly)
+            original.write(to: pasteboard)
+        }
+    }
+
+    private func forget() {
+        restoring?.cancel()
+        restoring = nil
+        original = nil
+        originalCount = nil
+        ownCount = nil
+        offered?.isOver = true
+        offered = nil
+    }
+}
+
+/// Text that is handed over when an app asks for it. macOS always asks on the main thread,
+/// so keep slow work off it around a paste: the other app waits for the answer.
+@MainActor private final class OfferedText: NSObject, NSPasteboardItemDataProvider {
+    let text: String
+    private(set) var readAt: ContinuousClock.Instant?
+    /// It is no longer on offer, so nobody can read it now.
+    var isOver = false
+    /// It was left on the clipboard for a paste by hand.
+    var isLeft = false
+    /// The field was certainly none to type into, so it is left there even when read.
+    var staysAnyway = false
+    /// The text as spoken, without what was added for the field.
+    var spoken: String?
+
+    init(_ text: String) { self.text = text }
+
+    nonisolated func pasteboard(
+        _ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType
+    ) {
+        let text = MainActor.assumeIsolated {
+            readAt = readAt ?? .now
+            return self.text
+        }
+        item.setString(text, forType: type)
+    }
+}

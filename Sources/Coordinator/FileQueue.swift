@@ -1,0 +1,171 @@
+import Contracts
+import Foundation
+
+/// The files waiting for their text, one at a time and in the order they were added. Only reads them.
+@MainActor public final class FileQueue {
+    private static let stoppedByAQuit = "Stopped when the app quit."
+
+    /// Set once a model is loaded. Nothing runs before that.
+    public var hasModel = false {
+        didSet { run() }
+    }
+
+    /// Told with a file's words, which aren't kept, right after its text is written.
+    public var onTranscribed: ((_ id: UUID, _ words: [TimedWord]) -> Void)?
+
+    private let library: Library
+    private let store: any LibraryStore
+    private let transcriber: any LongTranscribing
+    private let text: ([TimedWord]) -> String
+    private let keepAwake: (Bool) -> Void
+    private var running: (id: UUID, work: Task<LongText, any Error>)?
+    /// Meetings' transcripts, which go before any waiting file.
+    private var urgent: [@MainActor () async -> Void] = []
+    private var worker: Task<Void, Never>?
+
+    public init(
+        library: Library, store: any LibraryStore, transcriber: any LongTranscribing,
+        text: @escaping ([TimedWord]) -> String, keepAwake: @escaping (Bool) -> Void = { _ in }
+    ) {
+        self.library = library
+        self.store = store
+        self.transcriber = transcriber
+        self.text = text
+        self.keepAwake = keepAwake
+    }
+
+    /// Call once at launch. A file that was running when the app quit is not run again by itself: it may be why.
+    public func start() {
+        library.files = (try? store.files()) ?? []
+        for file in library.files {
+            if case .working = file.state { change(file.id) { $0.state = .failed(Self.stoppedByAQuit) } }
+        }
+        run()
+    }
+
+    public func add(_ urls: [URL]) {
+        for url in urls {
+            let file = FileText(id: UUID(), url: url, addedAt: Date(), state: .waiting, text: "")
+            library.files.insert(file, at: 0)
+            try? store.save(file)
+        }
+        run()
+    }
+
+    /// Removes a waiting or running file from the list.
+    public func cancel(_ id: UUID) { delete(id) }
+
+    /// Removes the text from the app, never the file.
+    public func delete(_ id: UUID) {
+        library.files.removeAll { $0.id == id }
+        try? store.deleteFile(id)
+        if running?.id == id { running?.work.cancel() }
+        showWhetherItWaits()
+    }
+
+    /// A name for the app only; the file on the disk keeps its own, which an empty name gives back.
+    public func rename(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        change(id) { $0.name = name.isEmpty ? nil : name }
+    }
+
+    public func retry(_ id: UUID) {
+        guard case .failed = library.files.first(where: { $0.id == id })?.state else { return }
+        change(id) { $0.state = .waiting }
+        run()
+    }
+
+    /// Runs `work` as soon as what is running now is done.
+    public func goFirst(_ work: @escaping @MainActor () async -> Void) {
+        urgent.append(work)
+        run()
+    }
+
+    // MARK: Running
+
+    /// The line is in the order added, so the next one is the oldest that waits.
+    private var next: FileText? { library.files.last { $0.state == .waiting } }
+
+    private func showWhetherItWaits() {
+        library.waitsForModel = !hasModel && (next != nil || !urgent.isEmpty)
+    }
+
+    private func run() {
+        showWhetherItWaits()
+        guard hasModel, worker == nil, next != nil || !urgent.isEmpty else { return }
+        keepAwake(true)
+        worker = Task {
+            while true {
+                if !urgent.isEmpty {
+                    await urgent.removeFirst()()
+                } else if let file = next {
+                    await transcribe(file)
+                } else {
+                    break
+                }
+            }
+            worker = nil
+            keepAwake(false)
+        }
+    }
+
+    private func transcribe(_ file: FileText) async {
+        let id = file.id, url = file.url
+        change(id) { $0.state = .working(0) }
+        let work = Task { [transcriber, weak self] in
+            try await transcriber.transcribe(url) { done in
+                Task { @MainActor in self?.progressed(id, done) }
+            }
+        }
+        running = (id, work)
+        let result = await work.result
+        running = nil
+        // A cancelled or deleted file has no row any more, and `change` leaves it that way.
+        change(id) { file in
+            switch result {
+            case .success(let long):
+                file.text = text(long.words)
+                file.state = .done
+            case .failure(let error):
+                file.state = .failed(Self.why(error))
+            }
+        }
+        if case .success(let long) = result, library.files.contains(where: { $0.id == id }) {
+            onTranscribed?(id, long.words)
+        }
+    }
+
+    /// For the speakers: a file is only ever changed and saved here.
+    public func update(_ id: UUID, _ edit: (inout FileText) -> Void) { change(id, edit) }
+
+    /// Takes the names that were only guessed out of every file: of one person, or with nil of anyone.
+    public func forgetGuesses(of person: UUID?) {
+        func goes(_ name: SpeakerName) -> Bool { name.isGuess && (person == nil || name.person == person) }
+        for file in library.files where file.speakers.values.contains(where: goes) {
+            change(file.id) { $0.speakers = $0.speakers.filter { !goes($0.value) } }
+        }
+    }
+
+    /// Shown only, not saved: what is saved stays "working" until the file is done.
+    private func progressed(_ id: UUID, _ done: Double) {
+        guard running?.id == id, let i = library.files.firstIndex(where: { $0.id == id }),
+            case .working(let before) = library.files[i].state, done > before
+        else { return }
+        library.files[i].state = .working(done)
+    }
+
+    private func change(_ id: UUID, _ edit: (inout FileText) -> Void) {
+        guard let i = library.files.firstIndex(where: { $0.id == id }) else { return }
+        edit(&library.files[i])
+        try? store.save(library.files[i])
+    }
+
+    private static func why(_ error: any Error) -> String {
+        switch error {
+        case MediaError.missing: "The file is no longer there."
+        case MediaError.cannotOpen: "This file can't be opened."
+        case MediaError.noSound: "There is no sound in this file."
+        default: "Couldn't transcribe this file."
+        }
+    }
+}

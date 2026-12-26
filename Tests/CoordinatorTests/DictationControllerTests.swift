@@ -151,14 +151,20 @@ private final class FakeStore: DictationStore {
     private let saved = OSAllocatedUnfairLock(initialState: [Dictation]())
     let delay: TimeInterval
     let fails: Bool
-    init(delay: TimeInterval, fails: Bool) {
+    /// Closed, a save waits until a test opens it. It opens by itself at last, so no test hangs.
+    private let gate: DispatchSemaphore?
+    init(delay: TimeInterval, fails: Bool, isHeld: Bool) {
         self.delay = delay
         self.fails = fails
+        gate = isHeld ? DispatchSemaphore(value: 0) : nil
     }
+    func open() { gate?.signal() }
     struct Full: Error {}
     var all: [Dictation] { saved.withLock { $0 } }
     func save(_ d: Dictation) throws {
         if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+        // Passed on, so the saves after this one go through too.
+        if let gate, gate.wait(timeout: .now() + 30) == .success { gate.signal() }
         if fails { throw Full() }
         saved.withLock { $0.append(d) }
     }
@@ -201,9 +207,9 @@ private let quietSecond = [Float](repeating: 0.0005, count: 16_000)
             recorder.names["usb"] = isPluggedIn ? "Desk Microphone" : nil
         }
 
-        init(_ outcomes: SpeechOutcome?..., saveTakes: TimeInterval = 0, saveFails: Bool = false) {
+        init(_ outcomes: SpeechOutcome?..., saveTakes: TimeInterval = 0, saveFails: Bool = false, saveIsHeld: Bool = false) {
             engine = FakeEngine(outcomes)
-            store = FakeStore(delay: saveTakes, fails: saveFails)
+            store = FakeStore(delay: saveTakes, fails: saveFails, isHeld: saveIsHeld)
         }
 
         /// Gives the background work time to get there.
@@ -227,6 +233,16 @@ private let quietSecond = [Float](repeating: 0.0005, count: 16_000)
             speak()
             await until("recording") { model.pill == .recording }
             controller.handle(.stop)
+        }
+        /// The session of the take that said this much.
+        func session(heard samples: Int) async -> FakeSession {
+            var found: FakeSession?
+            await until("a session that heard \(samples) samples") {
+                for session in await engine.sessions where await session.samples == samples { found = session }
+                return found != nil
+            }
+            if let found { return found }
+            return await session(0)
         }
         /// The session is made in the background, so it may not be there yet.
         func session(_ i: Int) async -> FakeSession {
@@ -444,17 +460,26 @@ private let quietSecond = [Float](repeating: 0.0005, count: 16_000)
     }
 
     @Test func aNewRecordingAfterEscKeepsTheOrder() async {
-        let w = World(nil, said("The second."))
+        // The two sessions are made in the background, in no fixed order, so each is known by what it heard.
+        let w = World(nil, nil)
         w.controller.handle(.start)
         w.speak()
         w.controller.handle(.cancel)
         w.controller.handle(.start)
         #expect(w.model.isRecording)
-        w.speak()
+        w.speak(second + second)
         await w.until("recording") { w.model.pill == .recording }
         w.controller.handle(.stop)
-        await w.until("both finishing") { await w.session(1).isFinishing }
-        await w.session(0).answer(said("The first."))
+        let first = await w.session(heard: 16_000), later = await w.session(heard: 32_000)
+        await w.until("both finishing") {
+            let a = await first.isFinishing, b = await later.isFinishing
+            return a && b
+        }
+        // The later one's text is ready first, and waits.
+        await later.answer(said("The second."))
+        await w.settle()
+        #expect(w.paster.pasted.isEmpty)
+        await first.answer(said("The first."))
         await w.until("both saved") { w.store.all.count == 2 }
         #expect(w.store.all.map(\.text) == ["The first.", "The second."])
         #expect(w.paster.pasted == ["The second."])
@@ -633,6 +658,7 @@ private let quietSecond = [Float](repeating: 0.0005, count: 16_000)
     @Test func newsIsReadableEvenIfTheNextOneIsPastedRightAfter() async {
         let w = World(nil, nil)
         await w.dictate()
+        _ = await w.session(0)
         await w.dictate()
         await w.session(0).answer(.failed)
         let news = PillState.message("Couldn't transcribe that. Please try again.")
@@ -653,6 +679,7 @@ private let quietSecond = [Float](repeating: 0.0005, count: 16_000)
     @Test func twoPiecesOfNewsAreShownOneAfterTheOther() async {
         let w = World(nil, nil)
         await w.dictate()
+        _ = await w.session(0)
         await w.dictate()
         await w.session(0).answer(.failed)
         await w.session(1).answer(.quiet)
@@ -966,6 +993,7 @@ private let quietSecond = [Float](repeating: 0.0005, count: 16_000)
     @Test func sleepBeforeTheTextIsReadyAlsoSavesToHistoryOnly() async {
         let w = World(nil, nil, said("After waking."))
         await w.dictate()
+        _ = await w.session(0)
         await w.dictate()
         await w.until("both finishing") {
             let first = await w.session(0).isFinishing, second = await w.session(1).isFinishing
@@ -1339,14 +1367,13 @@ private let quietSecond = [Float](repeating: 0.0005, count: 16_000)
 
     // slow save
     @Test func aSlowSaveNeverDelaysThePaste() async {
-        let w = World(said("First one."), said("Second one."), saveTakes: 1.5)
-        let began = ContinuousClock.now
+        let w = World(said("First one."), said("Second one."), saveIsHeld: true)
         await w.dictate()
         await w.until("first pasted") { w.paster.pasted.count == 1 }
         await w.dictate()
         await w.until("second pasted") { w.paster.pasted.count == 2 }
-        #expect(began.duration(to: .now) < .milliseconds(1500))
-        #expect(w.store.all.isEmpty)
+        #expect(w.store.all.isEmpty, "both were pasted while the first save had not ended")
+        w.store.open()
         await w.until("both saved") { w.store.all.count == 2 }
         #expect(w.store.all.map(\.text) == ["First one.", "Second one."])
     }

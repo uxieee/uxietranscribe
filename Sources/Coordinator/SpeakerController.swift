@@ -238,7 +238,7 @@ public enum SpeakerSearch: Equatable, Sendable { case done, recordingGone, would
     private func words(of id: UUID) async -> Words? {
         do {
             if let file = library.files.first(where: { $0.id == id }) {
-                return .file(try await transcriber.transcribe(file.url) { _ in }.words)
+                return .file(try await transcriber.transcribe(library.source(of: file)) { _ in }.words)
             }
             let (me, them) = try await meetings.words(of: id)
             return .meeting(me: me, them: them)
@@ -400,7 +400,7 @@ public enum SpeakerSearch: Equatable, Sendable { case done, recordingGone, would
 
     /// Where its sound is. In a meeting only the others are searched.
     private func sound(of id: UUID) -> URL? {
-        meeting(id) != nil ? meetings.track(.them, of: id) : library.files.first { $0.id == id }?.url
+        meeting(id) != nil ? meetings.track(.them, of: id) : library.files.first { $0.id == id }.map(library.source)
     }
 
     private func change(_ id: UUID, names edit: (inout [Int: SpeakerName]) -> Void) {

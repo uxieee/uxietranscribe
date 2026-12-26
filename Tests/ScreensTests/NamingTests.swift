@@ -292,23 +292,9 @@ import Testing
         FileText(id: UUID(), url: URL(filePath: "/nowhere/made-up.mp3"), addedAt: Date(), state: .done, text: text)
     }
 
-    /// At the window's own size the new action has its word, beside Copy and Save.
-    @Test func findSpeakersKeepsItsWord() async throws {
-        let (settings, clean) = try PagesTests.settings()
-        defer { clean() }
-        settings.value.findSpeakers = true
-        let library = Library()
-        library.files = [Self.plain()]
-        let drawn = Drawn(
-            FilesPage(
-                speakers: model(Said()), model: FilesModel(library: library, actions: FileActions()), settings: settings),
-            width: 1_080, height: 600)
-        defer { drawn.close() }
-        try await drawn.read(until: "Made-up")
-        for words in ["Find speakers", "Copy", "Save"] { #expect(drawn.shows(words), "\(words): \(drawn.lines.map(\.text))") }
-    }
-
     @Test func findSpeakersIsOfferedOnAFileOnlyWhileItHelps() async throws {
+        VoiceOver.on()
+        defer { VoiceOver.off() }
         for (wanted, text, offered) in [(true, "Made-up words.", true), (false, "Made-up words.", false), (true, "", false)] {
             let (settings, clean) = try PagesTests.settings()
             defer { clean() }
@@ -319,10 +305,13 @@ import Testing
                 FilesPage(
                     speakers: model(Said()), model: FilesModel(library: library, actions: FileActions()),
                     settings: settings),
-                width: 1_400, height: 600)
+                width: 1_080, height: 600)
             defer { drawn.close() }
             try await drawn.read(until: "made-up")
-            #expect(drawn.shows("Find speakers") == offered, "\(wanted) \(text): \(drawn.lines.map(\.text))")
+            // It is behind the three dots, not in the header.
+            #expect(!drawn.shows("Find speakers"), "\(drawn.lines.map(\.text))")
+            let titles = try await drawn.openMore().rows.map(\.item.title)
+            #expect(titles.contains("Find speakers") == offered, "\(wanted) \(text): \(titles)")
         }
     }
 

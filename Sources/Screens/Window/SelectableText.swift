@@ -10,6 +10,13 @@ struct SelectableText: NSViewRepresentable {
     /// A text shown in pieces: Select All in one takes them all.
     var all: All?
     var isAllSelected = false
+    /// What a click does that selects nothing, where the page has something for it.
+    var onClick: (@MainActor () -> Void)?
+
+    /// Words are selected in the text that has the keyboard.
+    @MainActor static func hasSelection() -> Bool {
+        ((NSApp?.keyWindow?.firstResponder as? MenuTextView)?.selectedRange().length ?? 0) > 0
+    }
 
     /// Whether the pieces of the page are selected as one.
     @MainActor @Observable final class Selection {
@@ -39,6 +46,8 @@ struct SelectableText: NSViewRepresentable {
     func updateNSView(_ view: MenuTextView, context: Context) {
         view.onDelete = onDelete
         view.all = all
+        if (view.onClick == nil) != (onClick == nil) { view.window?.invalidateCursorRects(for: view) }
+        view.onClick = onClick
         if view.string != text { view.textStorage?.setAttributedString(Self.styled(text)) }
         let whole = NSRange(location: 0, length: view.textStorage?.length ?? 0)
         if isAllSelected {
@@ -114,9 +123,29 @@ final class MenuTextView: NSTextView {
         if let all, all.selection.isAll { all.copy() } else { super.copy(sender) }
     }
 
+    var onClick: (@MainActor () -> Void)?
+
     override func mouseDown(with event: NSEvent) {
         all?.selection.isAll = false
+        // A click that takes a selection away is for that alone.
+        let had = selectedRange().length > 0
+        // Returns once the button is up again.
         super.mouseDown(with: event)
+        if !had, event.clickCount == 1, !event.modifierFlags.contains(.control), selectedRange().length == 0 { onClick?() }
+    }
+
+    // A line that a click plays from shows the hand, not the text cursor.
+    override func resetCursorRects() {
+        if onClick == nil { super.resetCursorRects() } else { addCursorRect(bounds, cursor: .pointingHand) }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if onClick == nil { super.cursorUpdate(with: event) } else { NSCursor.pointingHand.set() }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        if onClick != nil { NSCursor.pointingHand.set() }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

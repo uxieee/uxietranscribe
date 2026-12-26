@@ -14,7 +14,8 @@ import UniformTypeIdentifiers
     let actions: MeetingActions
     let copier: Copier
     let player = MeetingPlayer()
-    private var chosen: UUID?
+    let folders: FoldersModel
+    private var choice = ListChoice.newest
     /// The meeting whose removal is being asked about.
     var deleting: UUID?
     var renaming: UUID?
@@ -32,13 +33,16 @@ import UniformTypeIdentifiers
 
     init(
         library: Library, actions: MeetingActions, copier: Copier = Copier(), showsVideo: Bool = false,
-        settings: SettingsStore? = nil
+        settings: SettingsStore? = nil, folders: FoldersModel = FoldersModel(store: nil)
     ) {
+        self.folders = folders
         self.settings = settings
         self.library = library
         self.actions = actions
         self.copier = copier
         self.showsVideo = showsVideo
+        folders.willChange.append { [weak self] in self?.keepShown() }
+        folders.closeNames.append { [weak self] in self?.renaming = nil }
     }
 
     /// The times of the lines, on the page and in what is copied and saved. Remembered for meetings.
@@ -85,8 +89,8 @@ import UniformTypeIdentifiers
     /// For the meeting that is open, which is the one the player holds.
     func showsPicture(_ meeting: Meeting) -> Bool { hasFilm(meeting) && player.hasPicture }
 
-    /// The one chosen in the list, or the newest.
-    var shown: Meeting? { library.meetings.first { $0.id == chosen } ?? library.meetings.first }
+    /// The one chosen in the list, or the newest one seen.
+    var shown: Meeting? { folders.pick(choice, from: library.meetings) }
 
     var isRecording: Bool { library.live?.isRecording == true }
 
@@ -95,11 +99,18 @@ import UniformTypeIdentifiers
         isRecording && meeting.stopReason == nil && meeting.state == .waiting
     }
 
-    /// What can be done with a meeting. The running one can only be renamed or looked at.
-    func menu(for meeting: Meeting, speakers: SpeakersModel? = nil) -> NSMenu {
+    /// What can be done with a meeting. The running one can only be renamed, moved or looked at.
+    /// `button`: where the list of folders opens.
+    func menu(for meeting: Meeting, speakers: SpeakersModel? = nil, under button: NSView? = nil) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(actionItem("Rename", "pencil") { [weak self] in self?.askToRename(meeting) })
+        if folders.isAvailable {
+            menu.addItem(
+                actionItem("Move to folder", "folder") { [weak self] in
+                    if let self, let button { popUp(folders.moveMenu(for: meeting.id), button) }
+                })
+        }
         // The mockup's order: speakers before the Finder, where they are offered.
         if !isBeingRecorded(meeting) {
             if let speakers, speakers.isShown, meeting.state == .done, meeting.spans.isEmpty {
@@ -131,13 +142,17 @@ import UniformTypeIdentifiers
         deleting = nil
         renaming = nil
         message = nil
+        folders.deleting = nil
+        folders.cancelName()
+        folders.dragging = nil
     }
 
     func select(_ id: UUID) {
         // The one already open is left as it is, sound and all.
         let isOpen = shown?.id == id
-        chosen = id
+        choice = .item(id)
         message = nil
+        folders.leaveProblem()
         // Another one: the page opens its sound.
         if !isOpen { player.stop() }
     }
@@ -162,7 +177,14 @@ import UniformTypeIdentifiers
     }
 
     /// What is being listened to stays open, also when a new meeting arrives above it.
-    private func keepShown() { chosen = shown?.id }
+    private func keepShown() { if let id = shown?.id { choice = .item(id) } }
+
+    /// "Record meeting" on this page: the new one goes into the folder of the one on show.
+    func record() {
+        guard let startHere = actions.startHere else { return actions.start() }
+        let beside = shown?.id
+        startHere { [folders] id in folders.place([id], beside: beside) }
+    }
 
     /// From a click on the drawing: 0 is its left end, 1 its right.
     func jump(toPart part: Double) { jump(to: part * (shown?.seconds ?? 0)) }
@@ -211,15 +233,13 @@ import UniformTypeIdentifiers
         deleting = nil
         // Paused only: once the meeting is gone the page opens the next one's sound.
         player.pause()
-        // The one below takes its place, or the one above.
-        if shown?.id == id, let i = library.meetings.firstIndex(where: { $0.id == id }) {
-            let others = library.meetings
-            chosen = i + 1 < others.count ? others[i + 1].id : i > 0 ? others[i - 1].id : nil
-        }
+        // The one below takes its place, or the one above, in the same folder.
+        if shown?.id == id { choice = folders.choice(afterDeleting: id, from: library.meetings.map(\.id)) }
         actions.delete(id)
     }
 
     func askToRename(_ meeting: Meeting) {
+        folders.oneName()
         newName = meeting.name
         renaming = meeting.id
     }
@@ -251,7 +271,7 @@ final class PictureView: NSView {
 }
 
 /// Fed by the player that plays the sound, so play, pause and jump move both.
-private struct Picture: NSViewRepresentable {
+struct Picture: NSViewRepresentable {
     let player: AVPlayer
 
     func makeNSView(context: Context) -> PictureView { PictureView(player: player) }
@@ -284,6 +304,9 @@ struct MeetingsPage: View {
         .onChange(of: model.isRecording) { _, isRecording in
             if isRecording { model.player.pause() }
         }
+        .onChange(of: model.shown?.state.isUnderway == true) { _, isUnderway in
+            if isUnderway { model.player.pause() }
+        }
         .onChange(of: model.shown?.id) { _, _ in model.pointed = nil }
         .onDisappear { model.player.pause() }
     }
@@ -298,15 +321,19 @@ struct MeetingsPage: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 12) {
-            RecordButton(isRecording: model.isRecording, actions: model.actions)
+            RecordButton(isRecording: model.isRecording, actions: model.actions, start: { model.record() })
                 .padding(.horizontal, 2)
-            ScrollView {
-                Group {
-                    LazyVStack(spacing: 1) {
-                        ForEach(model.library.meetings) { row($0) }
+            FolderScroll(folders: model.folders) {
+                LazyVStack(spacing: 1) {
+                    let meetings = Dictionary(
+                        model.library.meetings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    FolderList(
+                        folders: model.folders, items: model.library.meetings.map(\.id),
+                        others: model.library.files.map(\.id), word: "file"
+                    ) { id in
+                        if let meeting = meetings[id] { row(meeting) }
                     }
                 }
-                .thinScrollBars()
             }
         }
     }
@@ -355,11 +382,13 @@ struct MeetingsPage: View {
                 notes(meeting)
                 content(meeting)
             }
-        } else {
+        } else if model.library.meetings.isEmpty {
             middle {
                 Text("No meetings yet").font(.system(size: 27, weight: .semibold))
                 Text("Record one, and its transcript shows here.").foregroundStyle(Color.sub)
             }
+        } else {
+            middle { Text("Choose a meeting in the list.").foregroundStyle(Color.sub) }
         }
     }
 
@@ -382,7 +411,7 @@ struct MeetingsPage: View {
                 Button { model.askWhereToSave(meeting) } label: { ToolLabel(words: "Save", icon: "square.and.arrow.down") }
                     .buttonStyle(.appQuiet)
             }
-            Button { model.popUp(model.menu(for: meeting, speakers: speakers), moreButton) } label: {
+            Button { model.popUp(model.menu(for: meeting, speakers: speakers, under: moreButton), moreButton) } label: {
                 // As tall as a line of words, so the button matches its neighbours.
                 Image(systemName: "ellipsis").frame(height: 16)
             }
@@ -482,6 +511,7 @@ struct MeetingsPage: View {
             // Across the card. The film keeps its own shape inside.
             .frame(maxWidth: .infinity)
             .frame(minHeight: 150, maxHeight: Self.pictureHeight)
+            .overlay { FilmButton(isPlaying: model.player.isPlaying) { model.play() } }
             .clipShape(.rect(cornerRadius: 16))
             .padding(EdgeInsets(top: 16, leading: 30, bottom: 0, trailing: 30))
     }
@@ -584,7 +614,7 @@ struct MeetingsPage: View {
 }
 
 /// A menu item that runs a closure.
-@MainActor private func actionItem(
+@MainActor func actionItem(
     _ title: String, _ icon: String, _ run: @escaping @MainActor () -> Void
 ) -> NSMenuItem {
     let target = MenuAction(run)
@@ -608,9 +638,11 @@ struct MeetingsPage: View {
 struct RecordButton: View {
     let isRecording: Bool
     let actions: MeetingActions
+    /// Where the page does more than start.
+    var start: (() -> Void)?
 
     var body: some View {
-        Button { isRecording ? actions.stop() : actions.start() } label: {
+        Button { isRecording ? actions.stop() : (start ?? actions.start)() } label: {
             HStack(spacing: 8) {
                 Circle().fill(isRecording ? Color.onVoice : .recording).frame(width: 9, height: 9)
                     .accessibilityHidden(true)

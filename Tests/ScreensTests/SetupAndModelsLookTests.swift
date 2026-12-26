@@ -126,9 +126,10 @@ import Testing
             // 7 wide, 8 apart, centred; their middle 33.5 above the bottom.
             let y = SetupView.height - 33.5
             let centres = (0..<4).map { SetupView.width / 2 - 22.5 + CGFloat($0) * 15 }
+            let (ink, pale) = (try Drawn.patch(0x0C1B33), try Drawn.patch(0xB5CDEF))
             for (i, x) in centres.enumerated() {
                 let dot = try colour(of: drawn, x: x, y: y)
-                let wanted = i == 2 ? (0x0C, 0x1B, 0x33) : (0xB5, 0xCD, 0xEF)
+                let wanted = i == 2 ? ink : pale
                 #expect(
                     abs(dot.0 - wanted.0) < 14 && abs(dot.1 - wanted.1) < 14 && abs(dot.2 - wanted.2) < 14,
                     "dot \(i): \(dot)")

@@ -57,6 +57,7 @@ private final class FakePeople: PeopleStore, Sendable {
 private final class FakeTranscriber: LongTranscribing, Sendable {
     let words = OSAllocatedUnfairLock(initialState: [String: [TimedWord]]())
     func transcribe(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> LongText {
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { throw MediaError.missing }
         let found = words.withLock { $0[url.lastPathComponent] ?? [] }
         return LongText(words: found, seconds: 60, peaks: [0.5], hasGap: false)
     }
@@ -64,6 +65,7 @@ private final class FakeTranscriber: LongTranscribing, Sendable {
 
 private struct NoStore: LibraryStore {
     func files() throws -> [FileText] { [] }
+    func fileIDs() throws -> Set<UUID> { [] }
     func save(_ f: FileText) throws {}
     func deleteFile(_ id: UUID) throws {}
     func meetings() throws -> [Meeting] { [] }
@@ -231,6 +233,14 @@ private func speaker(at time: Double, in spans: [SpeakerSpan]) -> Int? {
         Issue.record("never happened")
     }
 
+    /// Transcribes the meeting again and returns once the speakers have had their turn. The text may take longer than
+    /// any fixed wait: every test of the bundle shares the main thread.
+    func again() async throws {
+        meetings.transcribeAgain(id)
+        try await until { meeting.state == .done }
+        await speakers.settle()
+    }
+
     func name(_ speaker: Int, _ name: String, person: UUID? = nil) async {
         speakers.name(id, speaker: speaker, name: name, person: person)
         await speakers.settle()
@@ -383,9 +393,7 @@ private func speaker(at time: Double, in spans: [SpeakerSpan]) -> Int? {
             $0.spans = World.spans.map { SpeakerSpan(speaker: 3 - $0.speaker, start: $0.start, end: $0.end) }
         }
         world.recorded.carried = ([2: ben, 1: cleo], [])
-        world.meetings.transcribeAgain(world.id)
-        try await Task.sleep(for: .milliseconds(100))
-        await world.speakers.settle()
+        try await world.again()
         #expect(world.people.prints == ["Ben 2", "Cleo 1"])
         #expect(world.names == [1: "Cleo", 2: "Ben"])
         #expect(world.meeting.turns.map(\.speaker) == [2, 1, 2])
@@ -397,9 +405,7 @@ private func speaker(at time: Double, in spans: [SpeakerSpan]) -> Int? {
         await world.name(1, "Ben")
         let ben = world.meeting.speakers[1]!
         world.recorded.carried = ([:], [ben])
-        world.meetings.transcribeAgain(world.id)
-        try await Task.sleep(for: .milliseconds(100))
-        await world.speakers.settle()
+        try await world.again()
         #expect(world.speakers.notes[world.id] == "Ben wasn't found again.")
         #expect(world.people.prints.isEmpty)
         #expect(world.people.all.map(\.name) == ["Ben"])
@@ -410,9 +416,7 @@ private func speaker(at time: Double, in spans: [SpeakerSpan]) -> Int? {
         try await world.record()
         await world.name(1, "Ben")
         world.finder.state.withLock { $0.fails = true }
-        world.meetings.transcribeAgain(world.id)
-        try await Task.sleep(for: .milliseconds(100))
-        await world.speakers.settle()
+        try await world.again()
         #expect(world.people.prints == ["Ben 1"])
         #expect(world.names == [1: "Ben"])
         #expect(world.meeting.turns.map(\.speaker) == [1, 2, 1])
@@ -461,6 +465,22 @@ private func speaker(at time: Double, in spans: [SpeakerSpan]) -> Int? {
         await world.speakers.settle()
         #expect(world.file.text == "other")
         #expect(world.file.paragraphs == [Paragraph(start: 5, speaker: nil, text: "other")])
+    }
+
+    /// Without the added file, its kept copy is what is searched.
+    @Test func aFileThatIsGoneIsSearchedInItsKeptCopy() async throws {
+        let world = World()
+        world.settings.findSpeakers = false
+        try await world.addFile()
+        world.settings.findSpeakers = true
+        let copy = world.data.appending(path: "copy.wav")
+        try Data("sound".utf8).write(to: copy)
+        try FileManager.default.removeItem(at: world.file.url)
+        world.transcriber.words.withLock { $0["copy.wav"] = World.them }
+        #expect(await world.speakers.findSpeakers(world.file.id) == .recordingGone)
+        world.library.videos[world.file.id] = KeptVideo(state: .kept, bytes: 5, copy: copy, originalGone: true)
+        #expect(await world.speakers.findSpeakers(world.file.id) == .done)
+        #expect(world.file.spans == World.spans)
     }
 
     @Test func findSpeakersKeepsTheOldWords() async throws {
@@ -514,8 +534,7 @@ extension SpeakerControllerTests {
         try world.people.forgetAll()
         world.speakers.forgetGuesses(of: nil)
         if how == "find again" {
-            world.meetings.transcribeAgain(world.id)
-            try await Task.sleep(for: .milliseconds(100))
+            try await world.again()
         } else {
             world.speakers.nameLine(world.id, start: 41, name: "Dora", person: nil)
         }
@@ -538,9 +557,7 @@ extension SpeakerControllerTests {
             }
         }
         world.transcriber.words.withLock { $0["them.mov"] = [TimedWord(text: "older", start: 1, end: 2)] }
-        world.meetings.transcribeAgain(world.id)
-        try await Task.sleep(for: .milliseconds(200))
-        await world.speakers.settle()
+        try await world.again()
         #expect(world.meeting.turns.map(\.text) == ["newer"])
     }
 }
@@ -561,9 +578,7 @@ extension SpeakerControllerTests {
         await world.name(1, "Ben")
         world.speakers.nameLine(world.id, start: 41, name: "Dora", person: nil)
         await world.speakers.settle()
-        world.meetings.transcribeAgain(world.id)
-        try await Task.sleep(for: .milliseconds(100))
-        await world.speakers.settle()
+        try await world.again()
         #expect(world.people.prints == ["Ben 1"])
         #expect(world.people.all.first?.prints.first?.seconds == 20)
     }

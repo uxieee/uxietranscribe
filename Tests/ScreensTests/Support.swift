@@ -5,6 +5,8 @@ import Synchronization
 import Testing
 import Vision
 
+@testable import Screens
+
 /// Holds back everyone who waits until it is opened.
 @MainActor final class Gate {
     private var isOpen = false
@@ -395,5 +397,53 @@ enum TextReader {
     func find<T: NSView>(_ type: T.Type) -> [T] {
         func all(_ view: NSView) -> [T] { (view as? T).map { [$0] } ?? view.subviews.flatMap(all) }
         return window.contentView.map(all) ?? []
+    }
+}
+
+extension Drawn {
+    /// How a patch of one colour comes out of a picture made the same way, as red, green and blue of 255. The display
+    /// in use moves every colour, so what is drawn is compared with this and never with a number.
+    static func patch(_ hex: Int) throws -> (Int, Int, Int) {
+        func part(_ shift: Int) -> Double { Double(hex >> shift & 0xFF) / 255 }
+        let drawn = Drawn(Color(.sRGB, red: part(16), green: part(8), blue: part(0)), width: 20, height: 20)
+        defer { drawn.close() }
+        let view = try #require(drawn.window.contentView)
+        view.layoutSubtreeIfNeeded()
+        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: image)
+        let c = try #require(image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        // Nothing drawn reads as clear black, which would match whatever else wasn't drawn.
+        try #require(c.alphaComponent == 1)
+        return (Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
+    }
+}
+
+extension Drawn {
+    /// Presses the button VoiceOver is given by that name. It needs `VoiceOver.on()`, and one `read` after that.
+    func press(_ name: String) throws {
+        func button(in element: NSObject, depth: Int) -> (() -> Void)? {
+            func ask(_ name: String) -> Any? {
+                let selector = NSSelectorFromString(name)
+                return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+            }
+            if ask("accessibilityRole") as? String == NSAccessibility.Role.button.rawValue,
+                (ask("accessibilityLabel") as? String ?? ask("accessibilityTitle") as? String) == name
+            {
+                return { _ = element.perform(NSSelectorFromString("accessibilityPerformPress")) }
+            }
+            let children = depth > 40 ? [] : (ask("accessibilityChildren") as? [NSObject] ?? [])
+            return children.lazy.compactMap { button(in: $0, depth: depth + 1) }.first
+        }
+        let content = try #require(window.contentView)
+        let found = button(in: content, depth: 0)
+        try #require(found != nil, "no button \(name)")
+        found?()
+    }
+
+    /// The three dots, and the list they open. As `press`, it needs VoiceOver.
+    func openMore() async throws -> PopMenuView {
+        try press("More")
+        await eventually { window.childWindows?.isEmpty == false }
+        return try #require(window.childWindows?.first?.contentView as? PopMenuView)
     }
 }

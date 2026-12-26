@@ -482,8 +482,9 @@ enum MadeUpFilm {
                 guard writer.status == .writing, ContinuousClock.now < limit else { throw CocoaError(.fileWriteUnknown) }
                 try await Task.sleep(for: .milliseconds(5))
             }
+            // Made one by one: taking them from the writer's pool has crashed inside CoreVideo.
             var buffer: CVPixelBuffer?
-            if let pool = adaptor.pixelBufferPool { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) }
+            CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
             guard let pixels = buffer else { throw CocoaError(.fileWriteUnknown) }
             draw(into: pixels, grey: grey(frame / 10))
             guard adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 10))

@@ -216,6 +216,60 @@ import Testing
         #expect(try other.query("SELECT COUNT(*) FROM meetings") { $0.int(0) } == [2])
     }
 
+    /// What tells later whether a file is still the same one, kept in a table of its own that 1.2 doesn't know.
+    @Test func theOriginalsSizeAndDateSurviveARestart() throws {
+        let folder = try TempFolder()
+        let changed = start.addingTimeInterval(-90.4567)
+        var one = file(at: start)
+        one.original = FileFacts(size: 5_200_000_000, changed: changed)
+        do {
+            let store = try makeStore(folder)
+            try store.save(one)
+            try store.save(file(at: start.addingTimeInterval(1)))
+        }
+        let back = try makeStore(folder).files()
+        #expect(back.map(\.original?.size) == [nil, 5_200_000_000])
+        let read = try #require(back.last?.original?.changed)
+        #expect(abs(read.timeIntervalSince(changed)) <= 0.001, "\(read) for \(changed)")
+    }
+
+    @Test func theOriginalsSizeAndDateGoWithTheFile() throws {
+        let folder = try TempFolder()
+        var one = file(at: start)
+        var two = file(at: start.addingTimeInterval(1))
+        var three = file(at: start.addingTimeInterval(2))
+        (one.original, two.original, three.original) = (
+            FileFacts(size: 1, changed: start), FileFacts(size: 2, changed: start), FileFacts(size: 3, changed: start))
+        let store = try makeStore(folder)
+        for file in [one, two, three] { try store.save(file) }
+        let other = try Database(url: folder.database)
+        func sizes() throws -> [Int64] { try other.query("SELECT size FROM file_originals ORDER BY size") { $0.int(0) } }
+        #expect(try sizes() == [1, 2, 3])
+        one.original = nil
+        try store.save(one)
+        try store.deleteFile(two.id)
+        #expect(try sizes() == [3])
+        // The version before deletes a file without knowing this table.
+        try other.run("DELETE FROM files WHERE id = ?", [.text(three.id.uuidString)])
+        _ = try makeStore(folder)
+        #expect(try sizes() == [])
+    }
+
+    /// A kept video has no owner only when no row names its file, one that can be read or one that can't.
+    @Test func everyFileIdIsListedAlsoOfARowThatCantBeRead() throws {
+        let folder = try TempFolder()
+        let store = try makeStore(folder)
+        #expect(try store.fileIDs() == [])
+        let one = file(at: start)
+        try store.save(one)
+        let broken = UUID()
+        let other = try Database(url: folder.database)
+        try other.run("INSERT INTO files VALUES (?, 1, 'file:///x.mp3', 'not json', '')", [.text(broken.uuidString)])
+        try other.run("INSERT INTO files VALUES ('not an id', 2, 'file:///y.mp3', '{\"done\":{}}', '')")
+        #expect(try store.files() == [one])
+        #expect(try store.fileIDs() == [one.id, broken])
+    }
+
     /// `OLD_DATABASE_COPY=<a copy>`: opens it and prints numbers only, never a text.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OLD_DATABASE_COPY"] != nil))
     func aCopyOfARealDatabaseOpens() throws {

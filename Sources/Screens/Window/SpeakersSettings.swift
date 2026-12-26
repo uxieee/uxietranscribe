@@ -113,6 +113,8 @@ public struct SpeakerActions {
     private(set) var gone: UUID?
     /// The line whose speaker is being named.
     private(set) var naming: Naming?
+    /// Closes the name being typed anywhere else, before one of these fields opens.
+    @ObservationIgnored var willName: @MainActor () -> Void = {}
     /// What is in the name field, and who was picked from the list for it.
     var typed = "" {
         didSet {
@@ -158,6 +160,7 @@ public struct SpeakerActions {
     }
 
     func startNaming(_ line: Naming, as known: SpeakerName?) {
+        willName()
         load()
         naming = line
         typed = known?.name ?? ""
@@ -251,6 +254,7 @@ public struct SpeakerActions {
     }
 
     func startRenaming(_ person: Person) {
+        willName()
         renaming = person.id
         newName = person.name
     }

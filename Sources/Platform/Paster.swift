@@ -7,12 +7,13 @@ import Contracts
     private static let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     /// The clipboard is never given back sooner. A clipboard manager may read the text before the app in front does.
     private static let shortestOffer = Duration.milliseconds(500)
-    /// If nobody has read the text by now, nobody will.
-    private static let longestOffer = Duration.seconds(3)
     /// An app may read more than once for a single paste.
     private static let pauseAfterReading = Duration.milliseconds(100)
+
+    /// If nobody has read the text by now, nobody will.
+    private let longestOffer: Duration
     /// How long the next text waits for this one to be read.
-    private static let longestWaitForLast = Duration.seconds(1)
+    private let longestWaitForLast: Duration
 
     private let pasteboard: NSPasteboard
     private let sendPaste: () -> Void
@@ -51,8 +52,11 @@ import Contracts
         canPost: @escaping () -> Bool, isShortcutDown: @escaping () -> Bool,
         needsLeadingSpace: @escaping (Character?) -> Bool, canRead: @escaping () -> Bool,
         isLocked: @escaping () -> Bool,
-        newContents: @escaping (NSPasteboard, NSPasteboard.ContentsOptions) -> Void
+        newContents: @escaping (NSPasteboard, NSPasteboard.ContentsOptions) -> Void,
+        longestWaitForLast: Duration = .seconds(1), longestOffer: Duration = .seconds(3)
     ) {
+        self.longestWaitForLast = longestWaitForLast
+        self.longestOffer = longestOffer
         self.pasteboard = pasteboard
         self.sendPaste = sendPaste
         self.field = field
@@ -131,9 +135,9 @@ import Contracts
 
     /// Lets a slow app read the last text first, or it would get this one twice and lose the other.
     private func waitForLastText() async {
-        let end = ContinuousClock.now + Self.longestWaitForLast
-        while let offered, offered.readAt == nil, pasteboard.changeCount == ownCount, .now < end {
-            try? await Task.sleep(for: .milliseconds(5))
+        var served = ServedTime()
+        while let offered, offered.readAt == nil, pasteboard.changeCount == ownCount, !served.isUp(longestWaitForLast) {
+            await served.step(.milliseconds(5))
         }
     }
 
@@ -162,8 +166,9 @@ import Contracts
         restoring?.cancel()
         let sentAt = ContinuousClock.now
         restoring = Task {
-            while !isFinished(sentAt: sentAt) {
-                try? await Task.sleep(for: .milliseconds(10))
+            var served = ServedTime()
+            while !isFinished(sentAt: sentAt, served: &served) {
+                await served.step(.milliseconds(10))
                 if Task.isCancelled { return }
             }
             giveBack()
@@ -171,10 +176,10 @@ import Contracts
         }
     }
 
-    private func isFinished(sentAt: ContinuousClock.Instant) -> Bool {
+    private func isFinished(sentAt: ContinuousClock.Instant, served: inout ServedTime) -> Bool {
+        if pasteboard.changeCount != ownCount { return true }
+        guard let readAt = offered?.readAt else { return served.isUp(longestOffer) }
         let now = ContinuousClock.now
-        if pasteboard.changeCount != ownCount || now >= sentAt + Self.longestOffer { return true }
-        guard let readAt = offered?.readAt else { return false }
         return now >= sentAt + Self.shortestOffer && now >= readAt + Self.pauseAfterReading
     }
 
@@ -201,6 +206,30 @@ import Contracts
         ownCount = nil
         offered?.isOver = true
         offered = nil
+    }
+}
+
+/// The time in which a text could have been handed over. macOS asks for it on the main thread, so while that is held
+/// up nobody can have it: however long that lasts, it counts for one short step.
+@MainActor private struct ServedTime {
+    private static let mostPerStep = Duration.milliseconds(100)
+    private static let lastTurn = Duration.milliseconds(50)
+    private var total = Duration.zero
+    private var isLast = false
+
+    /// True once `limit` has been served and what then waited for the thread has had one more turn.
+    mutating func isUp(_ limit: Duration) -> Bool {
+        if total < limit { return false }
+        if isLast { return true }
+        isLast = true
+        return false
+    }
+
+    /// Waits a moment, also in a cancelled task, which would otherwise spin here.
+    mutating func step(_ length: Duration) async {
+        let began = ContinuousClock.now, wait = isLast ? Self.lastTurn : length
+        await Task { try? await Task.sleep(for: wait) }.value
+        total += min(began.duration(to: .now), Self.mostPerStep)
     }
 }
 

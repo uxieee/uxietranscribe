@@ -103,11 +103,32 @@ import Testing
         return after
     }
 
+    /// Delete behind the three dots, double-clicked: the second click lands where the list was.
     @Test(.keyWindow, arguments: [80, 150, 250, 450]) func aDoubleClickOnDeleteDeletesNoText(apart: Int) async throws {
         let files = ["a.mp3", "b.mp3", "c.mp3"].map { Self.file($0, text: "Made-up words.") }
         let (main, drawn, removed, done) = try await window(files)
         defer { done() }
-        let after = try await doubleClick(drawn, "Delete", apart: apart)
+        VoiceOver.on()
+        defer { VoiceOver.off() }
+        try await drawn.read()
+        let list = try await drawn.openMore()
+        let popped = try #require(list.window)
+        let row = try #require(list.rows.first { $0.item.title == "Delete" }, "\(list.rows.map(\.item.title))")
+        let inList = row.convert(CGPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
+        let under = drawn.window.convertPoint(fromScreen: popped.convertPoint(toScreen: inList))
+        let began = ContinuousClock.now
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            popped.sendEvent(
+                try #require(
+                    NSEvent.mouseEvent(
+                        with: type, location: inList, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: popped.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        #expect(main.files.deleting == files[0].id, "asked about")
+        try await Task.sleep(for: .milliseconds(apart))
+        let after = ContinuousClock.now - began
+        try drawn.click(at: under, count: 2)
+        try await Task.sleep(for: .milliseconds(300))
         #expect(removed.deleted.isEmpty)
         #expect(main.files.library.files.count == 3)
         // On a busy Mac the second click can come too late to be one of a double click.
@@ -129,7 +150,14 @@ import Testing
         let files = ["a.mp3", "b.mp3"].map { Self.file($0, text: "Made-up words.") }
         let (main, drawn, removed, done) = try await window(files)
         defer { done() }
-        try drawn.click("Delete")
+        VoiceOver.on()
+        defer { VoiceOver.off() }
+        try await drawn.read()
+        func askToDelete() async throws {
+            let list = try await drawn.openMore()
+            #expect(list.rows.first { $0.item.title == "Delete" }?.accessibilityPerformPress() == true)
+        }
+        try await askToDelete()
         try await drawn.read(until: "Delete this text?")
         try await drawn.settle()
         #expect(drawn.shows("Your file stays where it is."), "\(drawn.lines.map(\.text))")
@@ -137,7 +165,7 @@ import Testing
         try await drawn.read(untilGone: "Delete this text?")
         #expect(removed.deleted.isEmpty)
         try await drawn.settle()
-        try drawn.click("Delete")
+        try await askToDelete()
         try await drawn.read(until: "Delete this text?")
         try await drawn.settle()
         // The red answer, under the question's line, clicked twice.
@@ -266,7 +294,13 @@ import Testing
         model.showsTimes = true
         let (drawn, done) = try await shown(model)
         defer { done() }
-        func settled() async throws { try await drawn.settle() }
+        /// Waits for the pieces to be `wanted`: the page that was on show is still there, selection and all, while
+        /// it fades, and with other tests at work that takes longer than the picture takes to stand still. A
+        /// selection that did outlive its text never comes to that.
+        func settled(_ wanted: [Int]) async throws {
+            try await drawn.settle()
+            for _ in 0..<500 where selected(drawn) != wanted { try await Task.sleep(for: .milliseconds(10)) }
+        }
 
         // A file added here arrives and is the one on show.
         try await selectAll(drawn)
@@ -276,26 +310,26 @@ import Testing
             paragraphs: new.paragraphs)
         #expect(model.add([new.url]))
         model.library.files.insert(new, at: 0)
-        try await settled()
+        try await settled([0, 0, 0])
         #expect(model.shown?.id == new.id)
         #expect(selected(drawn) == [0, 0, 0], "a file that was added")
         // Another file picked in the list, and back again.
         model.select(files[0].id)
-        try await settled()
+        try await settled([0, 0, 0])
         try await selectAll(drawn)
         model.select(files[1].id)
-        try await settled()
+        try await settled([0, 0, 0])
         #expect(selected(drawn) == [0, 0, 0], "the next file")
         model.select(files[0].id)
-        try await settled()
+        try await settled([0, 0, 0])
         #expect(selected(drawn) == [0, 0, 0], "and back")
         // Times off and on again.
         try await selectAll(drawn)
         model.showsTimes = false
-        try await settled()
+        try await settled([0])
         #expect(selected(drawn) == [0], "one piece")
         model.showsTimes = true
-        try await settled()
+        try await settled([0, 0, 0])
         #expect(selected(drawn) == [0, 0, 0], "times on again")
     }
 
@@ -402,8 +436,9 @@ import Testing
     @Test(arguments: [
         (WorkState.waiting, ["Waiting", "Cancel"], ["Copy", "Delete"]),
         (.working(0.38), ["Transcribing with Parakeet Ultra", "38%", "Cancel"], ["Copy", "Delete"]),
-        (.done, ["Made-up file text", "Copy", "Save", "Rename", "Delete"], ["Cancel", "Try again"]),
-        (.failed("The file is no longer there."), ["The file is no longer there.", "Try again", "Delete"], ["Copy", "Cancel"]),
+        // Rename and Delete are behind the three dots.
+        (.done, ["Made-up file text", "Copy", "Save"], ["Cancel", "Try again", "Rename", "Delete"]),
+        (.failed("The file is no longer there."), ["The file is no longer there.", "Try again"], ["Copy", "Cancel", "Delete"]),
     ] as [(WorkState, [String], [String])])
     func thePageShowsEachState(state: WorkState, there: [String], missing: [String]) async throws {
         let (model, _) = page([Self.file("talk.mp4", state, text: state == .done ? "Made-up file text" : "")])
@@ -643,6 +678,40 @@ import Testing
             using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
         ) {}
         func resetSpringLoading() {}
+    }
+
+    /// A row dragged from the list and let go on the page carries no file, and adds none.
+    @Test func aDraggedRowDroppedOnFilesAddsNothing() async throws {
+        let calls = Calls()
+        let library = Library()
+        library.files = [Self.file("made-up.mp3")]
+        let main = MainWindow(
+            model: AppModel(), store: nil, models: .init(root: FileManager.default.temporaryDirectory),
+            settings: SettingsStore(defaults: MemoryDefaults()), microphones: { [] }, pages: Set(Page.allCases),
+            library: library, files: FileActions(add: { calls.added.append($0) }))
+        defer { main.window.close() }
+        main.place.page = .files
+        main.window.setFrameOrigin(NSPoint(x: -6_000, y: 200))
+        main.window.orderFrontRegardless()
+        func targets(_ view: NSView) -> [NSView] {
+            (view.registeredDraggedTypes.isEmpty ? [] : [view]) + view.subviews.flatMap(targets)
+        }
+        let content = try #require(main.window.contentView)
+        await eventually { !targets(content).isEmpty }
+        let target = try #require(targets(content).first, "nothing takes a drop")
+        let drag = Drag([], in: main.window)
+        defer { drag.draggingPasteboard.releaseGlobally() }
+        let mark = try JSONEncoder().encode(DraggedItem(id: library.files[0].id))
+        drag.draggingPasteboard.declareTypes([.init(DraggedItem.type.identifier)], owner: nil)
+        drag.draggingPasteboard.setData(mark, forType: .init(DraggedItem.type.identifier))
+        if target.draggingEntered(drag) != [] {
+            _ = target.draggingUpdated(drag)
+            if target.prepareForDragOperation(drag) { _ = target.performDragOperation(drag) }
+        }
+        #expect(!main.files.isTargeted, "the page doesn't ask for it")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(calls.added.isEmpty)
+        #expect(main.files.library.files.count == 1)
     }
 
     @Test func aDropAnywhereOnFilesWorks() async throws {

@@ -28,28 +28,6 @@ import Testing
         return field.string
     }
 
-    /// The buttons VoiceOver is given, by the name it reads out, as in `FilesPageTests`.
-    private func button(_ name: String, in element: NSObject, depth: Int = 0) -> (() -> Void)? {
-        func ask(_ name: String) -> Any? {
-            let selector = NSSelectorFromString(name)
-            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
-        }
-        if ask("accessibilityRole") as? String == NSAccessibility.Role.button.rawValue,
-            (ask("accessibilityLabel") as? String ?? ask("accessibilityTitle") as? String) == name
-        {
-            return { _ = element.perform(NSSelectorFromString("accessibilityPerformPress")) }
-        }
-        let children = depth > 40 ? [] : (ask("accessibilityChildren") as? [NSObject] ?? [])
-        return children.lazy.compactMap { button(name, in: $0, depth: depth + 1) }.first
-    }
-
-    private func press(_ name: String, on window: NSWindow) throws {
-        let content = try #require(window.contentView)
-        let found = button(name, in: content)
-        try #require(found != nil, "no button \(name)")
-        found?()
-    }
-
     @Test func aFileBeingRenamedHasTheKeyboard() async throws {
         let library = Library()
         library.files = [FilesPageTests.file("talk.mp4")]
@@ -64,11 +42,14 @@ import Testing
             // Another control has the keyboard, as when the window has just opened.
             if main.window.firstResponder === main.window { main.window.selectNextKeyView(nil) }
             #expect(main.window.firstResponder !== main.window && !(main.window.firstResponder is NSText))
-            try press("Rename", on: main.window)
+            // As VoiceOver does it: the three dots, then the entry of the list.
+            let list = try await drawn.openMore()
+            #expect(list.rows.first { $0.item.title == "Rename" }?.accessibilityPerformPress() == true)
             await eventually { selected(main.window) != nil }
             #expect(selected(main.window) == "talk.mp4", "\(String(describing: main.window.firstResponder))")
             main.files.cancelRename()
-            try await drawn.read(until: "Rename")
+            await eventually { selected(main.window) == nil }
+            try await drawn.read(until: "Copy")
         }
     }
 
@@ -81,9 +62,7 @@ import Testing
         defer { VoiceOver.off() }
         try await drawn.read(until: "Made-up plan")
         // As VoiceOver does it: the three dots, then the entry of the list.
-        try press("More", on: main.window)
-        await eventually { main.window.childWindows?.isEmpty == false }
-        let list = try #require(main.window.childWindows?.first?.contentView as? PopMenuView)
+        let list = try await drawn.openMore()
         #expect(list.rows.first?.accessibilityPerformPress() == true)
         await eventually { selected(main.window) != nil }
         #expect(selected(main.window) == "Made-up plan", "\(String(describing: main.window.firstResponder))")

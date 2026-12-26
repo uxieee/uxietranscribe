@@ -43,8 +43,8 @@ import Testing
         return (Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
     }
 
-    private func near(_ a: (Int, Int, Int), _ hex: Int, _ by: Int = 8) -> Bool {
-        abs(a.0 - (hex >> 16 & 0xFF)) <= by && abs(a.1 - (hex >> 8 & 0xFF)) <= by && abs(a.2 - (hex & 0xFF)) <= by
+    private func near(_ a: (Int, Int, Int), _ b: (Int, Int, Int), _ by: Int = 3) -> Bool {
+        abs(a.0 - b.0) <= by && abs(a.1 - b.1) <= by && abs(a.2 - b.2) <= by
     }
 
     /// "Stop meeting" is as high as "Record meeting", so the list stays where it is.
@@ -130,7 +130,8 @@ import Testing
         let words = try #require(drawn.lines.first { $0.text.contains("Cancel") })
         // Left of the word, inside the button's 15 of room.
         let spot = try colour(of: drawn, x: words.at.x - 33, y: words.at.y)
-        #expect(near(spot, 0xE9F1FD), "\(spot)")
+        let wanted = try Drawn.patch(0xE9F1FD)
+        #expect(near(spot, wanted), "\(spot), a patch \(wanted)")
     }
 
     /// The empty page's tile is white and the dashes blue.
@@ -144,7 +145,8 @@ import Testing
         let title = try #require(drawn.lines.first { $0.text.contains("Drop a video") })
         // The tile is 78 wide above the title; a spot near its left side, clear of the icon.
         let tile = try colour(of: drawn, x: 410 - 30, y: title.at.y + 22 + 14 + 39)
-        #expect(near(tile, 0xFFFFFF, 3), "\(tile)")
+        let white = try Drawn.patch(0xFFFFFF)
+        #expect(near(tile, white), "\(tile), a patch \(white)")
         // Along the frame's top, 1 under it, the reddest-poor pixel is a dash.
         var dash = (255, 255, 255)
         for x in 60..<120 {
@@ -152,7 +154,9 @@ import Testing
             // Between the dashes nothing is painted, which reads as black.
             if spot != (0, 0, 0), spot.0 < dash.0 { dash = spot }
         }
-        #expect(near(dash, 0x6F97CF, 14), "\(dash)")
+        let blue = try Drawn.patch(0x6F97CF)
+        // A dash is a thin line with soft edges, so it has more room than a fill.
+        #expect(near(dash, blue, 14), "\(dash), a patch \(blue)")
     }
 
     /// While a file is dragged over, its name is said.

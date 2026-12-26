@@ -37,9 +37,18 @@ import SwiftUI
         self.pages = pages
         history = HistoryModel(store: store, app: model)
         self.models = ModelsModel(store: models, settings: settings)
-        self.files = FilesModel(library: library, actions: files, settings: settings)
+        // One set for both pages.
+        let folders = FoldersModel(store: store)
+        self.files = FilesModel(library: library, actions: files, settings: settings, folders: folders)
         self.speakers = SpeakersModel(speakers)
-        self.meetings = MeetingsModel(library: library, actions: meetings, showsVideo: showsVideo, settings: settings)
+        self.meetings = MeetingsModel(
+            library: library, actions: meetings, showsVideo: showsVideo, settings: settings, folders: folders)
+        // The fields for speakers' names are of the one set too.
+        folders.closeNames.append { [names = self.speakers] in
+            names.stopNaming()
+            names.stopRenaming()
+        }
+        self.speakers.willName = { [weak folders] in folders?.oneName() }
         let root = Root(
             place: place, pages: pages, files: self.files, meetings: self.meetings, speakers: self.speakers, model: model, history: history, store: store, models: self.models,
             settings: settings, microphones: microphones,
@@ -54,10 +63,15 @@ import SwiftUI
         window.title = place.page.title
         place.onPage = { [weak window] in window?.title = $0.title }
         pageWindow.open = { [place] in if pages.contains($0) { place.page = $0 } }
+        // A new press means no drag is under way, whatever an earlier one left.
+        pageWindow.pressed = { [weak folders] in folders?.dragging = nil }
         // A closed window keeps its view, so it wouldn't stop the sound by itself.
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: nil) {
-            [player = self.meetings.player] _ in
-            MainActor.assumeIsolated { player.pause() }
+            [meetings = self.meetings.player, files = self.files.player] _ in
+            MainActor.assumeIsolated {
+                meetings.pause()
+                files.pause()
+            }
         }
         for (name, isFull) in [(NSWindow.willEnterFullScreenNotification, true), (NSWindow.didExitFullScreenNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: window, queue: nil) { [place] _ in
@@ -186,11 +200,44 @@ private struct Root: View {
                 .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.92)))
                 .zIndex(1)
             }
+            if place.page == .meetings || place.page == .files, let folder = askedFolder {
+                let asked = folders.question(
+                    about: folder, meetings: meetings.library.meetings.map(\.id), files: meetings.library.files.map(\.id))
+                Question(title: asked.title, detail: asked.detail, answer: "Delete folder") {
+                    folders.delete()
+                } no: {
+                    folders.deleting = nil
+                }
+                .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.92)))
+                .zIndex(1)
+            }
             if place.page == .files, files.deleting != nil {
-                Question(title: "Delete this text?", detail: "Your file stays where it is.", answer: "Delete") {
+                Question(title: "Delete this text?", detail: files.deleteDetail(), answer: "Delete") {
                     files.delete()
                 } no: {
                     files.deleting = nil
+                }
+                .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.92)))
+                .zIndex(1)
+            }
+            if place.page == .files, let id = files.removing {
+                let asked = files.removeQuestion(id)
+                Question(title: asked.title, detail: asked.detail, answer: "Remove") {
+                    files.removeVideo()
+                } no: {
+                    files.removing = nil
+                }
+                .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.92)))
+                .zIndex(1)
+            }
+            if place.page == .files, let video = askedLeftOver {
+                Question(
+                    title: "Remove this \(video.hasPicture ? "video" : "recording")?",
+                    detail: "“\(video.url.lastPathComponent)” can't be brought back.", answer: "Remove"
+                ) {
+                    files.removeLeftOver()
+                } no: {
+                    files.removingLeftOver = nil
                 }
                 .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 0.92)))
                 .zIndex(1)
@@ -203,6 +250,16 @@ private struct Root: View {
         .animation(Motion.when(reduceMotion, Motion.row), value: history.asksToDeleteAll)
         .animation(Motion.when(reduceMotion, Motion.row), value: meetings.deleting)
         .animation(Motion.when(reduceMotion, Motion.row), value: files.deleting)
+        .animation(Motion.when(reduceMotion, Motion.row), value: files.removing)
+        .animation(Motion.when(reduceMotion, Motion.row), value: files.removingLeftOver)
+        // What plays must not get into what is dictated.
+        .onChange(of: model.isRecording) { _, isDictating in
+            if isDictating {
+                meetings.player.pause()
+                files.player.pause()
+            }
+        }
+        .animation(Motion.when(reduceMotion, Motion.row), value: folders.deleting)
         .animation(Motion.when(reduceMotion, Motion.row), value: speakers.asking)
         .animation(Motion.when(reduceMotion, Motion.row), value: speakers.sameName)
         .animation(Motion.when(reduceMotion, Motion.row), value: speakers.replacing)
@@ -215,6 +272,15 @@ private struct Root: View {
         // The sky runs up under the window's buttons.
         .ignoresSafeArea()
     }
+
+    private var folders: FoldersModel { meetings.folders }
+
+    private var askedLeftOver: LeftOverVideo? {
+        files.library.leftOverVideos.first { $0.id == files.removingLeftOver }
+    }
+
+    /// The folder whose removal is being asked about.
+    private var askedFolder: Folder? { folders.folders.first { $0.id == folders.deleting } }
 
     @ViewBuilder private var content: some View {
         switch place.page {
@@ -266,6 +332,12 @@ extension NSWindow {
 private final class PageWindow: RingWindow {
     /// Shows a page, when it is one that is built.
     var open: (Page) -> Void = { _ in }
+    var pressed: () -> Void = {}
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { pressed() }
+        super.sendEvent(event)
+    }
 
     static let size = CGSize(width: 1080, height: 700)
 

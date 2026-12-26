@@ -4,8 +4,9 @@ import Testing
 
 @testable import Platform
 
-/// Uses private clipboards and fake key presses only. The real clipboard is never touched.
-@MainActor @Suite struct PasterTests {
+/// Uses private clipboards and fake key presses only. The real clipboard is never touched. One test at a time: some
+/// hold the main thread on purpose.
+@MainActor @Suite(.serialized) struct PasterTests {
     @MainActor private final class World {
         let pasteboard = NSPasteboard(name: .init("uxietranscribe-test-\(UUID())"))
         var field = FocusedField(isSecure: false, characterBefore: nil)
@@ -19,6 +20,10 @@ import Testing
         var options: [NSPasteboard.ContentsOptions] = []
         /// How long the app in front takes to read the clipboard after ⌘V. Nil means it never does.
         var readsAfter: Duration? = Duration.zero
+        /// How long the next text waits for the last one to be read.
+        var waitsForLast = Duration.seconds(1)
+        /// How long a text nobody reads stays on offer.
+        var offers = Duration.seconds(3)
         /// What the app in front has read, in order.
         var pasted: [String?] = []
         /// How many times ⌘V was sent.
@@ -42,7 +47,7 @@ import Testing
             newContents: { [unowned self] board, options in
                 self.options.append(options)
                 board.prepareForNewContents(with: options)
-            })
+            }, longestWaitForLast: waitsForLast, longestOffer: offers)
 
         /// What the app in front does with a ⌘V.
         private func pasteArrives() {
@@ -236,15 +241,111 @@ import Testing
         #expect(took > .milliseconds(2900))
     }
 
+    /// The app reads when the test has it read, and the second text waits as long as that takes: a busy Mac can't
+    /// change what happens. How long it waits at most is the next test's.
     @Test func aSlowAppGetsTwoQuickTextsInOrder() async throws {
+        let w = World()
+        w.copy("Copied earlier")
+        w.readsAfter = nil
+        w.waitsForLast = .seconds(60)
+        _ = await w.paster.paste("First.", restore: true)
+        let second = Task { await w.paster.paste("Second.", restore: true) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(w.sent == 1, "the second didn't wait")
+        w.pasted.append(w.text)
+        #expect(await second.value == .pasted)
+        w.pasted.append(w.text)
+        try await untilRestored(w)
+        #expect(w.pasted == ["First.", "Second."])
+        #expect(w.text == "Copied earlier")
+    }
+
+    // MARK: A hold-up of our own
+    // macOS asks for the text on the main thread: while that is held up, nobody can have it, and that time counts for
+    // nothing.
+
+    /// The app in front takes 0.6 s, and this thread is held for longer than the limits.
+    @Test(arguments: [1.0, 3.0], [true, false]) func aHoldUpOfOurOwnLosesNoText(seconds: Double, whileItWaits: Bool)
+        async throws
+    {
         let w = World()
         w.copy("Copied earlier")
         w.readsAfter = .milliseconds(600)
         _ = await w.paster.paste("First.", restore: true)
         try await Task.sleep(for: .milliseconds(100))
-        _ = await w.paster.paste("Second.", restore: true)
+        if !whileItWaits { usleep(useconds_t(seconds * 1_000_000)) }
+        let second = Task { await w.paster.paste("Second.", restore: true) }
+        if whileItWaits {
+            try await Task.sleep(for: .milliseconds(100))
+            usleep(useconds_t(seconds * 1_000_000))
+        }
+        #expect(await second.value == .pasted)
         try await untilRestored(w)
         #expect(w.pasted == ["First.", "Second."])
+        #expect(w.text == "Copied earlier")
+    }
+
+    /// The limit runs out just as the thread is free again: what was asked for meanwhile is served first. Here the
+    /// app's read comes 20 ms after the hold-up, by which time the limit has passed.
+    @Test func whatWaitedForTheThreadIsServedBeforeTheNextText() async throws {
+        let w = World()
+        w.copy("Copied earlier")
+        w.readsAfter = nil
+        w.waitsForLast = .milliseconds(50)
+        _ = await w.paster.paste("First.", restore: true)
+        let second = Task { await w.paster.paste("Second.", restore: true) }
+        await Task.yield()
+        usleep(500_000)
+        Task {
+            try? await Task.sleep(for: .milliseconds(20))
+            w.pasted.append(w.text)
+        }
+        #expect(await second.value == .pasted)
+        w.pasted.append(w.text)
+        #expect(w.pasted == ["First.", "Second."])
+    }
+
+    @Test func whatWaitedForTheThreadIsServedBeforeTheTextIsGivenUp() async throws {
+        let w = World()
+        w.copy("Copied earlier")
+        w.readsAfter = nil
+        w.offers = .milliseconds(50)
+        _ = await w.paster.paste("First.", restore: true)
+        await Task.yield()
+        usleep(500_000)
+        Task {
+            try? await Task.sleep(for: .milliseconds(20))
+            w.pasted.append(w.text)
+        }
+        try await untilRestored(w)
+        #expect(w.pasted == ["First."])
+        #expect(w.text == "Copied earlier")
+    }
+
+    /// The hold-up counts for nothing: an app that reads a while after it is still in time, for the next text to wait
+    /// and for the clipboard to stay ours.
+    @Test func afterAHoldUpTheNextTextStillWaits() async throws {
+        let w = World()
+        w.copy("Copied earlier")
+        w.readsAfter = .milliseconds(1400)
+        _ = await w.paster.paste("First.", restore: true)
+        let second = Task { await w.paster.paste("Second.", restore: true) }
+        try await Task.sleep(for: .milliseconds(100))
+        usleep(1_000_000)
+        #expect(await second.value == .pasted)
+        try await untilRestored(w)
+        #expect(w.pasted == ["First.", "Second."])
+    }
+
+    @Test func afterAHoldUpTheTextIsStillOnOffer() async throws {
+        let w = World()
+        w.copy("Copied earlier")
+        w.readsAfter = .milliseconds(3900)
+        _ = await w.paster.paste("First.", restore: true)
+        try await Task.sleep(for: .milliseconds(100))
+        usleep(3_500_000)
+        try await untilRestored(w)
+        #expect(w.pasted == ["First."])
         #expect(w.text == "Copied earlier")
     }
 

@@ -46,7 +46,13 @@ Turn it on under Settings, Speakers.
 
 A voice note. An interview. That hour-long video you don't want to sit through. Drop the file in and get the text, ready to copy or save. Want to know when something was said? Turn on **Times**. It works on meetings too.
 
+Want the video with the words? Turn on **Keep the video with the transcript** while the file is being transcribed, or later on its page. The app keeps its own copy: it plays above the text, and clicking a line jumps to that moment. A sound recording can be kept the same way. The switch tells you the size first, and if there isn't room for it, you still get the text.
+
 ![A file dropped on the page and its text](assets/files.gif)
+
+## Put it in folders
+
+Make a folder for a client or a project, and it holds the meetings and the files that belong together. Drag them onto it, or choose **Move to folder** in their three dots. Right-click a folder to rename or delete it. Deleting a folder never deletes what was in it. Folders exist only in the app, so nothing on your Mac is moved.
 
 ## What you say stays with you
 
@@ -68,7 +74,7 @@ Setup walks you through the rest. Then press **fn** and say something.
 
 - macOS 27
 - A Mac with Apple silicon (M1 or newer)
-- About 630 MB of free space for the speech model, plus room for any meetings you record
+- About 630 MB of free space for the speech model, plus room for the meetings you record and the videos you keep
 - Internet for the first download of the model
 - English: the app does not transcribe other languages
 
@@ -95,11 +101,12 @@ Everything is in your Library folder, under `Application Support/uxietranscribe`
 - **Totals**: how many words and minutes you have dictated, without any text.
 - **Meetings**: the sound and the text, until you delete the meeting. Deleting removes both from your Mac. The sound is in the `Meetings` folder.
 - **Screen recordings**: none unless you turn them on. Then every meeting you record also keeps a video, without sound, of the display your pointer was on when it started. Everything on that display is in it, notifications and other people included, but not this app's own windows. While you dictate, the picture stands still, but what you wrote is in the video if it's still on your screen afterwards. The video lies with the meeting in the `Meetings` folder and stays until you delete the meeting. **Copy** and **Save** give you the text, not the video. An hour takes about half a gigabyte, at most about 1 GB.
-- **Files**: the text, the name and where the file is. The app does not copy or change your file.
+- **Files**: the text, the name, where the file is, and its size and date. The app never changes your file, and copies it only if you ask it to.
+- **Kept videos and recordings**: none unless you keep one. Each is a copy, as large as your file, in the `Videos` folder: a folder of its own for each file, and in it the copy under your file's name. Copying waits while a meeting records. The copy stays until you remove it on the file's page or delete the file's text. A copy that was changed outside the app isn't deleted with the text: it stays in `Videos`. Your own file is never moved, changed or deleted.
 - **Names and voices**: if you name a speaker and leave **Remember voices** on, the app keeps the name and numbers that describe the voice, not the sound, in the `People` folder. You can forget people under Settings, Speakers.
 - **Speech models**: in the `Models` folder.
 
-If you use Time Machine, its backups include your texts and file names, with the names you gave speakers in them, but not the sound or screen recordings of meetings, or the saved voices. A text you deleted can still be in an older backup.
+If you use Time Machine, its backups include your texts, with the names you gave speakers in them, your file names and your folder names. They leave out the sound and screen recordings of meetings, the videos and recordings you kept with files, and the saved voices. So if you delete your own file, the app's copy may be the only one left, with no backup. A text you deleted can still be in an older backup.
 
 Your settings are kept by macOS under `com.xanderroque.uxietranscribe`.
 
@@ -111,7 +118,7 @@ When there is a new version, the app says so. Click **Download**, get the new `.
 
 1. Quit uxietranscribe.
 2. Drag it from Applications to the Trash.
-3. To remove what it stored, also delete the folder `Application Support/uxietranscribe` in your Library. In Finder, choose **Go**, **Go to Folder**, and type `~/Library/Application Support`. This deletes your history, meetings and voices.
+3. To remove what it stored, also delete the folder `Application Support/uxietranscribe` in your Library. In Finder, choose **Go**, **Go to Folder**, and type `~/Library/Application Support`. This deletes your history, meetings, voices and kept videos.
 4. In System Settings, Privacy & Security, you can remove uxietranscribe from the permission lists.
 
 ## Licence

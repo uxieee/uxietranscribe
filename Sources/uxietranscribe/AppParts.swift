@@ -47,6 +47,8 @@ import TextRules
     let library = Library()
     let files: FileQueue
     let meetings: MeetingController
+    /// The videos kept with files' texts.
+    let videos: KeptVideos
     private(set) var speakers: SpeakerParts?
 
     private let models: ModelStore
@@ -140,6 +142,22 @@ import TextRules
                 }
             })
         let files = files
+        let freeSpace: () -> Int64 = {
+            // Asked every second of a meeting. The plain number is cheap and never the larger one, so what
+            // macOS could clear is worked out only when the plain number looks short.
+            let plain = try? places.data.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+            if let plain, plain > 4_000_000_000 { return Int64(plain) }
+            let free = try? places.data.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                .volumeAvailableCapacityForImportantUsage
+            // A disk that won't say is not called full.
+            return free ?? .max
+        }
+        let texts: any LibraryStore = store ?? NoLibrary()
+        videos = KeptVideos(
+            folder: places.data.appending(path: "Videos"), library: library, ids: texts.fileIDs,
+            isOn: { settings.value.keepVideo }, setOn: { settings.value.keepVideo = $0 }, freeSpace: freeSpace)
+        files.onAdded = videos.added
+        files.onDeleted = videos.dropped
 
         let library = library
         var meetingAwake: (any NSObjectProtocol)?
@@ -166,16 +184,7 @@ import TextRules
             recorder: tracks,
             transcriber: transcriber, turns: Transcript.turns, queue: files.goFirst, clock: ContinuousClock(),
             mac: MeetingController.MacFacts(
-                freeSpace: {
-                    // Asked every second of a meeting. The plain number is cheap and never the larger one, so what
-                    // macOS could clear is worked out only when the plain number looks short.
-                    let plain = try? places.data.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
-                    if let plain, plain > 4_000_000_000 { return Int64(plain) }
-                    let free = try? places.data.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                        .volumeAvailableCapacityForImportantUsage
-                    // A disk that won't say is not called full.
-                    return free ?? .max
-                },
+                freeSpace: freeSpace,
                 // Only silence from a tap that was made is macOS blocking it.
                 canHear: { await SystemSound.canHear() != .silent },
                 microphoneAccess: {
@@ -206,7 +215,8 @@ import TextRules
                 NSWorkspace.shared.activateFileViewerSelecting([places.data.appending(path: "Meetings/\(id.uuidString)")])
             },
             folder: { places.data.appending(path: "Meetings/\($0.uuidString)") },
-            openScreenSettings: Permissions.openScreenSettings)
+            openScreenSettings: Permissions.openScreenSettings,
+            startHere: { made in Task { await meetings.start(made: made) } })
         let screenAccess: () -> ScreenAccess = {
             switch screenAsking.access {
             case .unknown: .unknown
@@ -229,7 +239,10 @@ import TextRules
             model: model, store: store, models: models, settings: settings, microphones: microphones,
             choosingShortcut: tap.setPaused, pages: Self.pages, library: library,
             files: FileActions(
-                add: files.add, cancel: files.cancel, retry: files.retry, delete: files.delete, rename: files.rename),
+                add: files.add, cancel: files.cancel, retry: files.retry, delete: files.delete, rename: files.rename,
+                look: videos.look, lookAtOriginal: videos.lookAtOriginal, keep: videos.keep,
+                removeLeftOver: videos.removeLeftOver,
+                showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([$0]) }),
             meetings: meetingActions, screenAccess: screenAccess, showsVideo: true,
             speakers: speakers?.actions ?? SpeakerActions())
         setup = SetupFlow(
@@ -317,6 +330,7 @@ import TextRules
         }
         refresh()
         files.start()
+        videos.start()
         // After the files' queue, which the meetings' transcripts go to the front of.
         meetings.recover()
         followTheDay()
@@ -447,6 +461,8 @@ import TextRules
 /// Without a database, texts from files are shown until the app quits.
 private struct NoLibrary: LibraryStore {
     func files() throws -> [FileText] { [] }
+    /// Unreadable, not empty: an empty list would make every kept video look ownerless.
+    func fileIDs() throws -> Set<UUID> { throw CocoaError(.fileReadUnknown) }
     func save(_ f: FileText) throws {}
     func deleteFile(_ id: UUID) throws {}
     func meetings() throws -> [Meeting] { [] }

@@ -10,7 +10,7 @@ import os
 /// It uses a temporary history and settings, pastes with a real ⌘V, and puts the clipboard back as it was.
 /// Prints numbers and yes or NO, never text.
 @MainActor final class SelfTest {
-    enum Kind: String, CaseIterable { case speech, clipboard, secure, panel, busy, history, pages, setup, handover, gate, files, fields, meeting, speakers }
+    enum Kind: String, CaseIterable { case speech, clipboard, secure, panel, busy, history, pages, setup, handover, gate, files, fields, meeting, speakers, oldfile }
 
     static let phrase = "The quick brown fox jumps over the lazy dog while seven sailors sing by the harbour."
 
@@ -18,6 +18,8 @@ import os
     private let recorder = FedRecorder()
     /// What was on the clipboard before the test.
     private let clipboard = Contents(.general)
+    /// What the test itself has put on it since.
+    private static var copied: [Contents] = []
     private let parts: AppParts
     private let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 560, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
@@ -79,7 +81,7 @@ import os
         let limit: Duration = kind == .pages ? .seconds(150) : kind == .files ? .seconds(240) : kind == .fields ? .seconds(60) : .seconds(120)
         let timer = Task {
             try? await Task.sleep(for: limit)
-            if !Task.isCancelled { giveUp("FAILED: took longer than \(limit)", kind == .speech || kind == .pages ? nil : test.clipboard, test.folder) }
+            if !Task.isCancelled { giveUp("FAILED: took longer than \(limit)", kind == .speech || kind == .pages || kind == .oldfile ? nil : test.clipboard, test.folder) }
         }
         await test.run(kind)
         timer.cancel()
@@ -92,12 +94,14 @@ import os
     private func run(_ kind: Kind) async {
         if kind == .pages { return await pages() }
         if kind == .files { return await files() }
+        if kind == .oldfile { return await oldFile() }
         sound = await Voice.says(Self.phrase)
         guard !sound.isEmpty else { return report("made-up speech", false) }
         if kind == .speech { return await speech() }
         if kind == .setup { return await setup() }
-        // Before the first window: it takes over the screen only on a Mac left alone.
-        if kind == .fields {
+        // Before the first window: it takes over the screen only on a Mac left alone. `clipboard` does the same when
+        // told how long that is, so a stop still gives the clipboard back.
+        if kind == .fields || kind == .clipboard && LaunchArgument.value(after: "--idle") != nil {
             // 2 minutes, unless whoever starts it has been told less will do; never under 30 s.
             let quiet = max(30, LaunchArgument.value(after: "--idle").flatMap(Double.init) ?? 120)
             guard Self.idle >= quiet else {
@@ -119,18 +123,27 @@ import os
         case .busy: await mainThreadStaysFree()
         case .history: await historyKeepsFive()
         case .fields: await whatStaysWhere()
-        case .speech, .pages, .setup, .handover, .gate, .files, .meeting, .speakers: break
+        case .speech, .pages, .setup, .handover, .gate, .files, .meeting, .speakers, .oldfile: break
         }
         // The last paste may still be waiting to give the clipboard back.
         try? await Task.sleep(for: .seconds(3.5))
-        clipboard.put(on: .general)
+        Self.giveBack(clipboard)
+    }
+
+    /// Puts back what was there before the test, only over what the test or its paster put there: what someone who
+    /// came has copied since stays. The paster's own are the test's copies, given back, and the made-up sentence.
+    private static func giveBack(_ clipboard: Contents) {
+        let board = NSPasteboard.general
+        if board.pasteboardItems?.isEmpty != false || copied.contains(Contents(board)) { return clipboard.put(on: board) }
+        let made = Set(words(phrase)), there = words(board.string(forType: .string) ?? "")
+        if there.filter(made.contains).count * 2 > there.count { clipboard.put(on: board) }
     }
 
     /// Without `clipboard`, it is left alone: the test never used it.
     private static func giveUp(_ why: String, _ clipboard: Contents?, _ folder: URL) -> Never {
         print(why)
         fflush(stdout)
-        clipboard?.put(on: .general)
+        if let clipboard { giveBack(clipboard) }
         cleanUp(folder)
         exit(2)
     }
@@ -233,6 +246,28 @@ import os
         if CommandLine.arguments.contains("--windows") { await fileWindows() }
     }
 
+    /// A file added earlier whose original lies elsewhere, as on another disk: the start and the file's page, with
+    /// nothing pressed, are not to make macOS ask for that disk. Nothing here looks at the file either. What was asked
+    /// is read from macOS' own log by whoever starts this, under an id macOS has never seen.
+    private func oldFile() async {
+        guard let path = LaunchArgument.value(after: "--file") else { return report("--file", false) }
+        // The window comes to the front: only on a Mac left alone.
+        guard Self.idle >= 120 else {
+            failures += 1
+            return print("NOT FINISHED: the Mac was used in the last 120 s")
+        }
+        let file = FileText(
+            id: UUID(), url: URL(filePath: path), addedAt: Date(), state: .done, text: "Made up.",
+            original: FileFacts(size: 1, changed: Date()))
+        guard let store = parts.store, (try? store.save(file)) != nil else { return report("the made-up row is saved", false) }
+        parts.start(listens: false)
+        parts.show(.files)
+        report("the Files page is open", await wait(10) { NSApp.windows.contains { $0.isVisible && $0.title == "Files" } })
+        report("the file is listed", parts.library.files.map(\.id) == [file.id])
+        // What the page starts by itself has had its time.
+        try? await Task.sleep(for: .seconds(8))
+    }
+
     /// Closing a file window can end a test process, so it is tried in the app itself.
     private func fileWindows() async {
         sound = await Voice.says(Self.phrase)
@@ -308,6 +343,7 @@ import os
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.writeObjects([copy])
                 let before = Contents(.general)
+                Self.copied.append(before)
                 await say(sound)
                 let arrived = await wait(10) { !self.text.string.isEmpty }
                 let back = await wait(5) { Contents(.general) == before }
@@ -326,6 +362,7 @@ import os
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString("Made-up text that was copied earlier", forType: .string)
             let before = Contents(.general), saved = dictations
+            Self.copied.append(before)
             parts.controller.handle(.start)
             await recorder.feed(sound, atRealSpeed: false)
             window.makeFirstResponder(password)
@@ -473,6 +510,7 @@ import os
                 print("\(label): \(Self.focused())")
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(earlier, forType: .string)
+                Self.copied.append(Contents(.general))
                 await say(sound)
                 var said = ""
                 _ = await wait(12) {

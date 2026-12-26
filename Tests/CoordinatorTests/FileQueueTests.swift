@@ -44,6 +44,7 @@ private final class FakeLibraryStore: LibraryStore {
     let log = OSAllocatedUnfairLock(initialState: [FileText]())
     var all: [FileText] { saved.withLock { $0 } }
     func files() throws -> [FileText] { all.sorted { $0.addedAt > $1.addedAt } }
+    func fileIDs() throws -> Set<UUID> { Set(all.map(\.id)) }
     func save(_ f: FileText) throws {
         log.withLock { $0.append(f) }
         saved.withLock { all in
@@ -123,6 +124,59 @@ private final class FakeLibraryStore: LibraryStore {
         w.queue.rename(w.id("a.mp4"), to: "   ")
         #expect(w.row("a.mp4")?.name == nil && saved("a.mp4") == nil)
         #expect(w.row("a.mp4")?.title == "a.mp4")
+    }
+
+    /// Its size and date tell later whether it is still the same file.
+    @Test func anAddedFileKeepsItsSizeAndDateAndTheCopiesAreTold() async throws {
+        let url = URL.temporaryDirectory.appending(path: "uxie-queue-\(UUID().uuidString).mp4")
+        try Data("made-up".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let w = World(hasModel: false)
+        var added: [FileText] = [], deleted: [UUID] = []
+        w.queue.onAdded = { added.append($0) }
+        w.queue.onDeleted = { deleted.append($0) }
+        w.queue.add([url])
+        let file = try #require(w.library.files.first)
+        #expect(file.original?.size == 7 && file.original == KeptVideos.facts(of: url))
+        #expect(w.store.all.first?.original == file.original)
+        #expect(added == [file])
+        w.queue.cancel(file.id)
+        #expect(deleted == [file.id])
+    }
+
+    @Test func aCopyThatFailsLeavesTheTranscriptAlone() async throws {
+        let root = URL.temporaryDirectory.appending(path: "uxie-queue-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "a.mp4")
+        try Data("made-up".utf8).write(to: url)
+        let w = World()
+        var copy = VideoCopy(clones: false, piece: 4)
+        copy.between = { throw POSIXError(.EIO) }
+        let videos = KeptVideos(
+            folder: root.appending(path: "Videos"), library: w.library, ids: { [] }, isOn: { true }, setOn: { _ in },
+            freeSpace: { .max }, copy: copy)
+        w.queue.onAdded = videos.added
+        w.queue.add([url])
+        let id = w.id("a.mp4")
+        await w.asked("a.mp4")
+        await w.until("the copy failed") { w.library.videos[id]?.state == .failed }
+        await w.transcriber.answer("a.mp4", "one")
+        await w.until("done") { w.state("a.mp4") == .done }
+        #expect(w.row("a.mp4")?.text == "one")
+    }
+
+    @Test func aFileThatIsGoneIsTranscribedFromItsKeptCopy() async {
+        let w = World(hasModel: false)
+        w.add("a.mp4")
+        w.library.videos[w.id("a.mp4")] = KeptVideo(
+            state: .kept, bytes: 1, copy: URL(filePath: "/made-up/copy/a-kept.mp4"), originalGone: true)
+        w.queue.hasModel = true
+        await w.asked("a-kept.mp4")
+        await w.transcriber.answer("a-kept.mp4", "one")
+        await w.until("done") { w.state("a.mp4") == .done }
+        // The text is still the added file's.
+        #expect(w.row("a.mp4")?.url.path() == "/made-up/a.mp4")
     }
 
     @Test func oneAtATimeInOrder() async {

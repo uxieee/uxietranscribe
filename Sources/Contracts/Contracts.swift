@@ -38,6 +38,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Show the time in front of each paragraph of a meeting's text, and of a file's.
     public var meetingTimes = true
     public var fileTimes = false
+    /// Keep a copy of an added video or recording with its text.
+    public var keepVideo = false
 
     public init() {}
 
@@ -63,6 +65,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         read(.checkForUpdates, into: &checkForUpdates)
         read(.meetingTimes, into: &meetingTimes)
         read(.fileTimes, into: &fileTimes)
+        read(.keepVideo, into: &keepVideo)
     }
 }
 

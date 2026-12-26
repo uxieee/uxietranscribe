@@ -12,6 +12,9 @@ import Foundation
 
     /// Told with a file's words, which aren't kept, right after its text is written.
     public var onTranscribed: ((_ id: UUID, _ words: [TimedWord]) -> Void)?
+    /// Told of every file that is added, and of every one whose text is deleted.
+    public var onAdded: ((FileText) -> Void)?
+    public var onDeleted: ((UUID) -> Void)?
 
     private let library: Library
     private let store: any LibraryStore
@@ -48,9 +51,11 @@ import Foundation
 
     public func add(_ urls: [URL]) {
         for url in urls {
-            let file = FileText(id: UUID(), url: url, addedAt: Date(), state: .waiting, text: "")
+            let file = FileText(
+                id: UUID(), url: url, addedAt: Date(), state: .waiting, text: "", original: KeptVideos.facts(of: url))
             library.files.insert(file, at: 0)
             try? store.save(file)
+            onAdded?(file)
         }
         run()
     }
@@ -67,6 +72,7 @@ import Foundation
         library.files.removeAll { $0.id == id }
         try? store.deleteFile(id)
         if running?.id == id { running?.work.cancel() }
+        onDeleted?(id)
         showWhetherItWaits()
     }
 
@@ -117,7 +123,7 @@ import Foundation
     }
 
     private func transcribe(_ file: FileText) async {
-        let id = file.id, url = file.url
+        let id = file.id, url = library.source(of: file)
         change(id) { $0.state = .working(0) }
         let work = Task { [transcriber, weak self] in
             try await transcriber.transcribe(url) { done in

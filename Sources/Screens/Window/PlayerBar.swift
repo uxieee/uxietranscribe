@@ -13,6 +13,8 @@ struct PlayerBar: View {
     let play: @MainActor () -> Void
     /// From a click or the arrow keys: 0 is the start, 1 the end.
     let jump: @MainActor (Double) -> Void
+    /// False for a file's copy: nobody is told apart in its line, which only says where it is.
+    var showsSpeech = true
 
     static let height: CGFloat = 60
 
@@ -51,10 +53,12 @@ struct PlayerBar: View {
                     if move == .right { jump(played + step) }
                 }
                 .accessibilityElement()
-                .help("You are the dark line, and on top when both talk")
-                .accessibilityLabel("Who spoke when")
+                .help(showsSpeech ? "You are the dark line, and on top when both talk" : "")
+                .accessibilityLabel(showsSpeech ? "Who spoke when" : "Where it is")
                 .accessibilityValue(
-                    SpeechLine.speaking(me: me, them: them, spans: spans, names: names, seconds: seconds, at: played))
+                    showsSpeech
+                        ? SpeechLine.speaking(me: me, them: them, spans: spans, names: names, seconds: seconds, at: played)
+                        : MeetingText.time(player.time))
                 .accessibilityAdjustableAction { direction in
                     let step = length > 0 ? 5 / length : 0
                     jump(direction == .increment ? played + step : played - step)

@@ -16,11 +16,19 @@ extension Store: LibraryStore {
         try database.run("CREATE TABLE IF NOT EXISTS file_speakers(id TEXT PRIMARY KEY, body TEXT NOT NULL)")
         // The version before deletes a file without knowing this table.
         try database.run("DELETE FROM file_speakers WHERE id NOT IN (SELECT id FROM files)")
+        // A file's size and date when it was added, again in a table of its own.
+        try database.run(
+            """
+            CREATE TABLE IF NOT EXISTS file_originals(
+              id TEXT PRIMARY KEY, size INTEGER NOT NULL, changed_ms INTEGER NOT NULL)
+            """)
+        try database.run("DELETE FROM file_originals WHERE id NOT IN (SELECT id FROM files)")
         try database.run(
             """
             CREATE TABLE IF NOT EXISTS meetings(
               id TEXT PRIMARY KEY, started_at_ms INTEGER NOT NULL, body TEXT NOT NULL)
             """)
+        try createFolderTables(in: database)
     }
 
     /// Newest first. A row that can't be read is left out, and stays where it is.
@@ -28,9 +36,11 @@ extension Store: LibraryStore {
         try database.withLock { database in
             try database.query(
                 """
-                SELECT files.id, added_at_ms, url, state, files.body, name, file_speakers.body FROM files
+                SELECT files.id, added_at_ms, url, state, files.body, name, file_speakers.body, size, changed_ms
+                FROM files
                 LEFT JOIN file_names ON file_names.id = files.id
                 LEFT JOIN file_speakers ON file_speakers.id = files.id
+                LEFT JOIN file_originals ON file_originals.id = files.id
                 ORDER BY added_at_ms DESC, files.rowid DESC
                 """
             ) { row -> FileText? in
@@ -46,8 +56,17 @@ extension Store: LibraryStore {
                 if let found = try? decode(FileSpeakers.self, row.text(6)), found.textLength == file.text.utf8.count {
                     (file.speakers, file.spans, file.paragraphs) = (found.speakers, found.spans, found.paragraphs)
                 }
+                // A date of 0 is no date: there is no row for it.
+                if row.int(8) != 0 { file.original = FileFacts(size: row.int(7), changed: Date(milliseconds: row.int(8))) }
                 return file
             }.compactMap(\.self)
+        }
+    }
+
+    /// Every id in the table, also of rows that can't be read. Throws when the table can't be.
+    public func fileIDs() throws -> Set<UUID> {
+        try database.withLock { database in
+            Set(try database.query("SELECT id FROM files") { UUID(uuidString: $0.text(0)) }.compactMap(\.self))
         }
     }
 
@@ -80,11 +99,22 @@ extension Store: LibraryStore {
             } else {
                 try database.run("DELETE FROM file_speakers WHERE id = ?", [.text(f.id.uuidString)])
             }
+            if let original = f.original {
+                try database.run(
+                    """
+                    INSERT INTO file_originals VALUES (?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET size = excluded.size, changed_ms = excluded.changed_ms
+                    """, [.text(f.id.uuidString), .int(original.size), .int(original.changed.milliseconds)])
+            } else {
+                try database.run("DELETE FROM file_originals WHERE id = ?", [.text(f.id.uuidString)])
+            }
         }
     }
 
     /// Throws in the same cases as deleting a dictation's text.
-    public func deleteFile(_ id: UUID) throws { try delete(id, from: "files", "file_names", "file_speakers") }
+    public func deleteFile(_ id: UUID) throws {
+        try delete(id, from: "files", "file_names", "file_speakers", "file_originals")
+    }
 
     /// Newest first, leaving out rows that can't be read, like the files.
     public func meetings() throws -> [Meeting] {
@@ -136,6 +166,7 @@ extension Store: LibraryStore {
     private func delete(_ id: UUID, from tables: String...) throws {
         try database.withLock { database in
             for table in tables { try database.run("DELETE FROM \(table) WHERE id = ?", [.text(id.uuidString)]) }
+            try database.run("DELETE FROM folder_items WHERE item = ?", [.text(id.uuidString)])
             try database.eraseDeletedText()
         }
     }

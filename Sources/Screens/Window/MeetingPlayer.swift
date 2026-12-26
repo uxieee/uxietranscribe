@@ -1,4 +1,5 @@
 import AVFoundation
+import Contracts
 import Observation
 
 /// Plays a meeting's two tracks as one, so they can't drift apart.
@@ -6,7 +7,7 @@ import Observation
     private(set) var time = 0.0
     private(set) var isPlaying = false
     private(set) var length = 0.0
-    /// False until the files are open, and when there is no sound in them.
+    /// False until the files are open, and when there is nothing to play in them.
     private(set) var hasSound = false
     /// True once a picture from the film is open.
     private(set) var hasPicture = false
@@ -35,13 +36,30 @@ import Observation
         let filmed = video ? await addPicture(folder.appending(path: "screen.mov"), to: together) : false
         // Another meeting may have been opened meanwhile.
         guard loading == mine else { return }
-        let item = AVPlayerItem(asset: together)
-        player.replaceCurrentItem(with: item)
         // The sound may be shorter than the meeting says, for example after a crash. Its own length counts.
-        let sound = together.duration.seconds
+        open(AVPlayerItem(asset: together), sound: together.duration.seconds, picture: filmed)
+    }
+
+    /// Opens one video or recording as it is: a file's kept copy.
+    func load(_ file: URL, picture: Bool) async {
+        stop()
+        let mine = UUID()
+        loading = mine
+        let asset = AVURLAsset(url: file)
+        let seconds = (try? await asset.load(.duration))?.seconds ?? 0
+        let sounds = (try? await asset.loadTracks(withMediaType: .audio))?.isEmpty == false
+        var filmed = false
+        if picture { filmed = (try? await asset.loadTracks(withMediaType: .video))?.isEmpty == false }
+        guard loading == mine else { return }
+        // A video nobody speaks in plays all the same.
+        open(AVPlayerItem(asset: asset), sound: sounds || filmed ? seconds : 0, picture: filmed)
+    }
+
+    private func open(_ item: AVPlayerItem, sound: Double, picture: Bool) {
+        player.replaceCurrentItem(with: item)
         hasSound = sound.isFinite && sound > 0
         if hasSound { length = sound }
-        hasPicture = filmed
+        hasPicture = picture
         seek(to: time)
         if let ending { NotificationCenter.default.removeObserver(ending) }
         ending = NotificationCenter.default.addObserver(
@@ -96,9 +114,12 @@ import Observation
         isPlaying = false
     }
 
-    /// Back to the start, for another meeting.
+    /// Back to the start, for another meeting or file. What was still being opened is not.
     func stop() {
+        loading = UUID()
         pause()
+        // Let go: the player holds its files open, and one that is deleted keeps its room on the disk until then.
+        player.replaceCurrentItem(with: nil)
         time = 0
         length = 0
         hasSound = false
@@ -114,5 +135,15 @@ import Observation
     private func ended() {
         pause()
         time = length
+    }
+}
+
+extension WorkState {
+    /// Being transcribed, or waiting to be: a page says how far it is, with no film and no bar to stop what plays.
+    var isUnderway: Bool {
+        switch self {
+        case .waiting, .working: true
+        case .done, .failed: false
+        }
     }
 }

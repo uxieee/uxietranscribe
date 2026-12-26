@@ -44,7 +44,7 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
 
     public typealias TurnMaker = (_ me: [TimedWord], _ them: [TimedWord], _ leftOut: [LeftOut]) -> [Turn]
 
-    private static let leastFree: Int64 = 2_000_000_000
+    static let leastFree: Int64 = 2_000_000_000
     /// After a dictation the picture of the screen stands still this much longer, as its text was just pasted there.
     private static let stillAfter = Duration.seconds(3)
     private static let filmName = "screen.mov"
@@ -134,8 +134,8 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
     // MARK: Recording
 
     /// The meeting is there, and can be stopped, as soon as its recording is asked for: opening the Mac's sound and
-    /// checking it can each take as long as macOS's question is open.
-    public func start() async {
+    /// checking it can each take as long as macOS's question is open. `made` is told its id once it is listed.
+    public func start(made: (@MainActor (_ id: UUID) -> Void)? = nil) async {
         guard current == nil, !isBusy, !isQuitting else { return }
         isBusy = true
         stopAskedFor = nil
@@ -166,6 +166,7 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
             state: .waiting, turns: [], peaksMe: [], peaksThem: [], leftOut: [], triedByItself: false)
         library.meetings.insert(meeting, at: 0)
         save(meeting)
+        made?(id)
         current = Current(
             id: id, elapsed: stopwatch(), isChecked: isFirst, isMicrophoneRefused: access == .refused)
         isBusy = false

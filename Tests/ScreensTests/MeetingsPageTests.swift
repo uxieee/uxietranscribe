@@ -452,9 +452,9 @@ import Testing
         for words in ["Add files", "Copy", "Save", "Made-up file text"] {
             #expect(files.shows(words), "\(words): \(files.lines.map(\.text))")
         }
-        // Rename and Delete are icons here, and still say what they are.
+        // Rename and Delete are behind the three dots, which say what they are.
         let names = Self.spoken(try #require(files.window.contentView))
-        #expect(names.contains("Rename") && names.contains("Delete"), "\(names)")
+        #expect(names.contains("More") && !names.contains("Rename") && !names.contains("Delete"), "\(names)")
     }
 
     /// A second try that failed leaves the first one's lines, with Copy and Save for them.
@@ -838,6 +838,8 @@ import Testing
         try await Task.sleep(for: .milliseconds(300))
         #expect(abs(try await picture(output, model.player.player) - MadeUpFilm.grey(1)) < 12)
 
+        // Playing stops here by itself: with the main thread held, the pause can come seconds late.
+        item.forwardPlaybackEndTime = CMTime(seconds: 3.5, preferredTimescale: 600)
         model.play()
         await eventually { model.player.player.currentTime().seconds > 2.3 }
         model.player.pause()
@@ -855,6 +857,43 @@ import Testing
         #expect(abs(shade - MadeUpFilm.grey(second)) < 12, "\(stopped): \(shade)")
         try await Task.sleep(for: .milliseconds(300))
         #expect(model.player.player.currentTime().seconds == stopped)
+    }
+
+    @Test func aClickOnTheFilmPlaysAndPauses() async throws {
+        let folder = try await filmed()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = videoModel(folder)
+        let drawn = try await drawn(model)
+        defer { drawn.close() }
+        await eventually { model.player.hasSound }
+        try await drawn.read()
+        let film = try #require(drawn.find(PictureView.self).first, "no picture on the page")
+        let middle = film.convert(CGPoint(x: film.bounds.midX, y: film.bounds.midY), to: nil)
+        try drawn.click(at: middle)
+        await eventually { model.player.isPlaying }
+        #expect(model.player.isPlaying)
+        try drawn.click(at: middle)
+        await eventually { !model.player.isPlaying }
+        #expect(!model.player.isPlaying)
+        #expect(model.player.time < model.player.length - 1, "stopped, not run out")
+    }
+
+    /// "Try again" takes the bar away, so nothing on the page could stop what still sounds.
+    @Test(arguments: [false, true]) func transcribingAgainStopsWhatPlays(waits: Bool) async throws {
+        let folder = try await filmed()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = videoModel(folder)
+        let drawn = try await drawn(model)
+        defer { drawn.close() }
+        await eventually { model.player.hasSound }
+        model.play()
+        #expect(model.player.isPlaying)
+        model.library.meetings[0].state = waits ? .waiting : .working(0.1)
+        await eventually { !model.player.isPlaying }
+        #expect(!model.player.isPlaying)
+        await eventually { model.player.player.rate == 0 }
+        #expect(model.player.player.rate == 0)
+        #expect(model.player.time < model.player.length - 1, "stopped, not run out")
     }
 
     /// A film that runs on after the sound doesn't make the meeting longer.
@@ -968,6 +1007,60 @@ import Testing
         #expect(player.time == 3)
     }
 
+    /// What plays must not get into what is dictated.
+    @Test func aDictationStopsTheSound() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "uxie-dictate-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Long, so that it can't run out while the dictation is waited for.
+        try Self.tone(seconds: 60, to: folder.appending(path: "me.mov"))
+        let library = Library()
+        library.meetings = [Self.meeting()]
+        let dictation = AppModel()
+        let main = MainWindow(
+            model: dictation, store: nil, models: .init(root: folder), settings: SettingsStore(defaults: MemoryDefaults()),
+            microphones: { [] }, pages: Set(Page.allCases), library: library, meetings: actions(Calls(), folder: folder))
+        let player = main.meetings.player
+        player.player.isMuted = true
+        main.place.page = .meetings
+        main.window.styleMask = .borderless
+        let drawn = Drawn(main.window)
+        defer { drawn.close() }
+        await eventually { player.hasSound }
+        main.meetings.play()
+        #expect(player.isPlaying)
+        dictation.isRecording = true
+        await eventually { !player.isPlaying }
+        #expect(!player.isPlaying)
+        await eventually { player.player.rate == 0 }
+        #expect(player.player.rate == 0)
+        #expect(player.time < player.length - 1, "stopped, not run out")
+    }
+
+    /// Nobody may hear what finishes opening after the page or the window has stopped its player.
+    @Test(arguments: [false, true]) func whatWasStillBeingOpenedStaysShut(isAFile: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "uxie-opening-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Self.tone(seconds: 3, to: folder.appending(path: "me.mov"))
+        let player = MeetingPlayer()
+        player.player.isMuted = true
+        // Runs up to its first wait at once, so the stop comes while it is opening.
+        let opening = Task.immediate {
+            if isAFile {
+                await player.load(folder.appending(path: "me.mov"), picture: false)
+            } else {
+                await player.load(folder, seconds: 3)
+            }
+        }
+        player.stop()
+        await opening.value
+        #expect(player.player.currentItem == nil)
+        #expect(!player.hasSound)
+        player.toggle()
+        #expect(!player.isPlaying)
+    }
+
     @Test(.keyWindow) func closingTheWindowStopsTheSound() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "uxie-close-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -987,6 +1080,7 @@ import Testing
         #expect(player.isPlaying)
         main.window.close()
         #expect(!player.isPlaying)
+        await eventually { player.player.rate == 0 }
         #expect(player.player.rate == 0)
     }
 

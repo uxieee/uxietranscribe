@@ -9,6 +9,8 @@ public struct MeetingActions {
     public var rename: @MainActor (UUID, String) -> Void
     public var again, delete, showInFinder: @MainActor (UUID) -> Void
     public var folder: @MainActor (UUID) -> URL
+    /// Starts a meeting as `start` does, and says which one as soon as it is there. Nil: `start` is used.
+    public var startHere: (@MainActor (_ made: @escaping @MainActor (UUID) -> Void) -> Void)?
 
     public init(
         start: @escaping @MainActor () -> Void = {}, stop: @escaping @MainActor () -> Void = {},
@@ -19,7 +21,8 @@ public struct MeetingActions {
         again: @escaping @MainActor (UUID) -> Void = { _ in }, delete: @escaping @MainActor (UUID) -> Void = { _ in },
         showInFinder: @escaping @MainActor (UUID) -> Void = { _ in },
         folder: @escaping @MainActor (UUID) -> URL = { _ in URL(filePath: "/nowhere") },
-        openScreenSettings: @escaping @MainActor () -> Void = {}
+        openScreenSettings: @escaping @MainActor () -> Void = {},
+        startHere: (@MainActor (_ made: @escaping @MainActor (UUID) -> Void) -> Void)? = nil
     ) {
         self.start = start
         self.stop = stop
@@ -32,6 +35,7 @@ public struct MeetingActions {
         self.showInFinder = showInFinder
         self.folder = folder
         self.openScreenSettings = openScreenSettings
+        self.startHere = startHere
     }
 }
 

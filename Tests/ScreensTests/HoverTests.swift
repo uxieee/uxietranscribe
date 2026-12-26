@@ -8,6 +8,7 @@ import Testing
 /// What can be clicked answers the pointer. The pointer is not moved: the view is handed the events a
 /// move over it would give, in a window off the screen.
 /// One at a time: a view pointed at in one window stops being pointed at when another is.
+/// While macOS hides the pointer nothing answers it: the tests then end themselves, neither passed nor failed.
 @MainActor @Suite(.serialized) struct HoverTests {
     /// A view on white in a window of its own, to point at and to picture.
     @MainActor final class Pointing {
@@ -22,6 +23,9 @@ import Testing
                 backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.appearance = NSAppearance(named: .aqua)
+            // Colours are read back and compared, so they are drawn as the design has them. In the built-in display's
+            // own space the sky's lowest row reads 1.077 where 1.08 is asked, and 1.099 here.
+            window.colorSpace = .deviceRGB
             host = NSHostingView(rootView: AnyView(view.frame(width: width, height: height).background(Color.white)))
             window.contentView = host
             window.orderFrontRegardless()
@@ -30,8 +34,19 @@ import Testing
 
         func close() { window.close() }
 
+        /// Whether macOS shows the pointer. It hides it while someone types, until the mouse moves.
+        private static var isPointerShown: Bool {
+            typealias Shown = @convention(c) () -> Int32
+            // Swift doesn't offer the call by its name.
+            guard let call = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGCursorIsVisible") else { return true }
+            return unsafeBitCast(call, to: Shown.self)() != 0
+        }
+
         /// Points at a place, counted from the top left.
         func point(_ x: CGFloat, _ y: CGFloat, entering: Bool = true) async throws {
+            if !Self.isPointerShown {
+                try Test.cancel("macOS hides the pointer, so nothing answers it. Move the mouse and run again.")
+            }
             let event = try #require(
                 NSEvent.mouseEvent(
                     with: .mouseMoved, location: CGPoint(x: x, y: size.height - y), modifierFlags: [],

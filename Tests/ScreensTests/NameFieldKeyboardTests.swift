@@ -45,6 +45,34 @@ import Testing
         #expect(field(window) == "Ben", "\(String(describing: window.firstResponder))")
     }
 
+    /// Another control that has the keyboard and, while `keeps` is set, won't give it up.
+    private final class Stubborn: NSView {
+        var keeps = true
+        override var acceptsFirstResponder: Bool { true }
+        override func resignFirstResponder() -> Bool { !keeps }
+    }
+
+    /// Ten tries are over in half a second. A field kept from the keyboard for longer than that, as on a stalled Mac,
+    /// still gets it.
+    @Test func aFieldKeepsAskingUntilItHasTheKeyboard() async throws {
+        let model = SpeakersModel(SpeakerActions())
+        model.typed = "Ben"
+        let window = window(Color.clear, CGSize(width: 250, height: 200))
+        defer { window.close() }
+        let stubborn = Stubborn(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        try #require(window.contentView).addSubview(stubborn)
+        try #require(window.makeFirstResponder(stubborn))
+
+        let host = NSHostingView(rootView: NameField(model: model))
+        host.frame = CGRect(x: 0, y: 20, width: 250, height: 180)
+        try #require(window.contentView).addSubview(host)
+        try await Task.sleep(for: .milliseconds(1_500))
+        #expect(window.firstResponder === stubborn, "it couldn't take it yet")
+        stubborn.keeps = false
+        await eventually { field(window) != nil }
+        #expect(field(window) == "Ben", "\(String(describing: window.firstResponder))")
+    }
+
     /// Asking for the keyboard again and again took back what a Tab had just moved on.
     @Test func aTabRightAfterTheFieldOpensIsNotUndone() async throws {
         let model = SpeakersModel(SpeakerActions(people: SpeakersSettingsTests.People(["Anna"])))

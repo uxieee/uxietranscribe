@@ -114,6 +114,7 @@ private final class FakeStore: LibraryStore {
     private let saved = OSAllocatedUnfairLock(initialState: [UUID: Meeting]())
     var all: [Meeting] { saved.withLock { Array($0.values) } }
     func files() throws -> [FileText] { [] }
+    func fileIDs() throws -> Set<UUID> { [] }
     func save(_ f: FileText) throws {}
     func deleteFile(_ id: UUID) throws {}
     func meetings() throws -> [Meeting] { all.sorted { $0.startedAt > $1.startedAt } }
@@ -339,6 +340,25 @@ private final class FakeStore: LibraryStore {
         #expect(w.library.live?.me.last == 0.5)
         await w.pass(3)
         #expect(w.library.live?.elapsed == 3)
+    }
+
+    /// The page that asked for it puts it in the folder on show: as soon as the meeting is listed, also while
+    /// macOS asks or the sound opens. One that doesn't start tells nothing.
+    @Test func aMeetingSaysItsIdOnceItIsListed() async {
+        let w = World()
+        var made: [(id: UUID, isListed: Bool)] = []
+        w.mac.isCheckingSound = true
+        let starting = Task { await w.meetings.start { id in made.append((id, w.library.meetings.contains { $0.id == id })) } }
+        await w.until("listed") { !made.isEmpty }
+        #expect(made.map(\.id) == w.library.meetings.map(\.id) && made.first?.isListed == true)
+        w.mac.isCheckingSound = false
+        await starting.value
+        #expect(made.count == 1)
+
+        let short = World()
+        short.mac.free = 1
+        await short.meetings.start { made.append(($0, false)) }
+        #expect(made.count == 1)
     }
 
     @Test func under2GBNeverStarts() async {

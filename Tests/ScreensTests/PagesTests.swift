@@ -45,6 +45,8 @@ import Testing
         #expect(drawn.shows("right Option"), "\(drawn.lines.map(\.text))")
         try drawn.click("See stats")
         try await drawn.read(until: "typing saved")
+        // Home's two views fade into each other: the words above can show while the texts are still drawn over them.
+        try await drawn.settle()
         for words in ["in total", "this week", "words per minute", "spoken", "typing saved", "Back to texts"] {
             #expect(drawn.shows(words), "\(words): \(drawn.lines.map(\.text))")
         }

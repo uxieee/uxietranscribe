@@ -675,8 +675,8 @@ import Testing
     @Test func theLineUnderTheScreenSwitchSays() {
         #expect(
             SettingsPage.screenNote.replacingOccurrences(of: "\u{a0}", with: " ")
-                == "Films the screen your pointer is on when the meeting starts, with everything on it. "
-                + "Ask the others first. Up to 1 GB an hour.")
+                == "Films the screen your pointer is on, or what you chose last. "
+                + "Ask the others first. Up to 1 GB an hour. One window narrows the picture, not the sound.")
     }
 
     @Test func aRefusedPermissionIsExplained() async throws {

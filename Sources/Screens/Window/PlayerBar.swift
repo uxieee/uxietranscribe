@@ -35,34 +35,9 @@ struct PlayerBar: View {
             .opacity(player.hasSound ? 1 : 0.4)
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             time(player.time)
-            SpeechLine(me: me, them: them, spans: spans, seconds: seconds, played: played)
-                .frame(height: 24)
-                .overlay {
-                    GeometryReader { space in
-                        Color.clear.contentShape(.rect)
-                            .onTapGesture { jump($0.x / max(1, space.size.width)) }
-                            .clickable()
-                    }
-                }
-                // After the layer that takes the click, which would keep the pointer from what is under it.
-                .hoverFill(spill: CGSize(width: 6, height: 5))
-                .focusable()
-                .onMoveCommand { move in
-                    let step = length > 0 ? 5 / length : 0
-                    if move == .left { jump(played - step) }
-                    if move == .right { jump(played + step) }
-                }
-                .accessibilityElement()
-                .help(showsSpeech ? "You are the dark line, and on top when both talk" : "")
-                .accessibilityLabel(showsSpeech ? "Who spoke when" : "Where it is")
-                .accessibilityValue(
-                    showsSpeech
-                        ? SpeechLine.speaking(me: me, them: them, spans: spans, names: names, seconds: seconds, at: played)
-                        : MeetingText.time(player.time))
-                .accessibilityAdjustableAction { direction in
-                    let step = length > 0 ? 5 / length : 0
-                    jump(direction == .increment ? played + step : played - step)
-                }
+            SeekLine(
+                player: player, me: me, them: them, spans: spans, names: names, seconds: seconds, jump: jump,
+                showsSpeech: showsSpeech)
             time(length)
         }
         .frame(height: Self.height)
@@ -72,6 +47,54 @@ struct PlayerBar: View {
 
     private func time(_ seconds: Double) -> some View {
         Text(MeetingText.time(seconds)).font(.number(13, .regular)).foregroundStyle(Color.sub).fixedSize()
+    }
+}
+
+/// Where the film or recording is and who spoke when, to be clicked or moved along with the arrow keys.
+struct SeekLine: View {
+    let player: MeetingPlayer
+    let me, them: [Float]
+    var spans: [SpeakerSpan] = []
+    var names: [Int: SpeakerName] = [:]
+    let seconds: Double
+    /// 0 is the start, 1 the end.
+    let jump: @MainActor (Double) -> Void
+    var showsSpeech = true
+    /// On the full screen's dark bar.
+    var onDark = false
+
+    private var length: Double { player.length > 0 ? player.length : seconds }
+    private var played: Double { length > 0 ? min(1, player.time / length) : 0 }
+
+    var body: some View {
+        SpeechLine(me: me, them: them, spans: spans, seconds: seconds, played: played, onDark: onDark)
+            .frame(height: 24)
+            .overlay {
+                GeometryReader { space in
+                    Color.clear.contentShape(.rect)
+                        .onTapGesture { jump($0.x / max(1, space.size.width)) }
+                        .clickable()
+                }
+            }
+            // After the layer that takes the click, which would keep the pointer from what is under it.
+            .hoverFill(onDark ? .white.opacity(0.11) : .softFill, spill: CGSize(width: 6, height: 5))
+            .focusable()
+            .onMoveCommand { move in
+                let step = length > 0 ? 5 / length : 0
+                if move == .left { jump(played - step) }
+                if move == .right { jump(played + step) }
+            }
+            .accessibilityElement()
+            .help(showsSpeech ? "You are the \(onDark ? "light blue" : "dark") line, and on top when both talk" : "")
+            .accessibilityLabel(showsSpeech ? "Who spoke when" : "Where it is")
+            .accessibilityValue(
+                showsSpeech
+                    ? SpeechLine.speaking(me: me, them: them, spans: spans, names: names, seconds: seconds, at: played)
+                    : MeetingText.time(player.time))
+            .accessibilityAdjustableAction { direction in
+                let step = length > 0 ? 5 / length : 0
+                jump(direction == .increment ? played + step : played - step)
+            }
     }
 }
 
@@ -93,6 +116,7 @@ struct SpeechLine: View {
     var seconds = 0.0
     /// How far it has played, 0...1. What comes after is faded.
     var played = 0.0
+    var onDark = false
 
     /// `me` and `them` are levels 0...1 over the same time, put into `slots` stretches of equal length. Stretches
     /// that touch and have the same voices are one. Silence is left out.
@@ -156,7 +180,7 @@ struct SpeechLine: View {
             let middle = size.height / 2
             context.fill(
                 Path(roundedRect: CGRect(x: 0, y: middle - 1, width: size.width, height: 2), cornerRadius: 1),
-                with: .color(.line))
+                with: .color(onDark ? .white.opacity(0.25) : .line))
             let slots = max(1, Int(size.width / 8))
             for stretch in Self.stretches(me: me, them: them, slots: slots, spans: spans, seconds: seconds) {
                 let (from, to) = (stretch.start * size.width, stretch.end * size.width)
@@ -167,15 +191,21 @@ struct SpeechLine: View {
                     let y = rows == 1 ? middle - 3 : middle - 6 + CGFloat(row) * 7
                     let part = CGRect(x: from, y: y, width: max(2, to - from - 3), height: height)
                     // Faded after the place that has been reached.
-                    let colour = Self.voice(side, speaker: stretch.speaker).colour.opacity(from / size.width >= played ? 0.34 : 1)
-                    context.fill(Path(roundedRect: part, cornerRadius: height / 2), with: .color(colour))
+                    let colour = onDark
+                        ? SubtitleText.colour(side, speaker: stretch.speaker)
+                        : Self.voice(side, speaker: stretch.speaker).colour
+                    let faded = from / size.width >= played
+                    context.fill(
+                        Path(roundedRect: part, cornerRadius: height / 2),
+                        with: .color(colour.opacity(faded ? (onDark ? 0.4 : 0.34) : 1)))
                 }
             }
             // Whole at both ends: the handle stays inside the line.
-            let x = min(max(9, size.width * played), size.width - 9)
-            let at = CGRect(x: x - 6, y: middle - 6, width: 12, height: 12)
-            context.fill(Path(ellipseIn: at.insetBy(dx: -3, dy: -3)), with: .color(.page))
-            context.fill(Path(ellipseIn: at), with: .color(.ink))
+            let radius: CGFloat = onDark ? 7 : 6
+            let x = min(max(radius + 3, size.width * played), size.width - radius - 3)
+            let at = CGRect(x: x - radius, y: middle - radius, width: radius * 2, height: radius * 2)
+            context.fill(Path(ellipseIn: at.insetBy(dx: -3, dy: -3)), with: .color(onDark ? .ink : .page))
+            context.fill(Path(ellipseIn: at), with: .color(onDark ? .white : .ink))
         }
     }
 }

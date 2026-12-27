@@ -21,6 +21,7 @@ import Testing
 
         var actions: FileActions {
             FileActions(
+                cancel: { [self] _ in asked.append("cancel") },
                 delete: { [self] id in
                     asked.append("delete")
                     library.files.removeAll { $0.id == id }
@@ -43,7 +44,8 @@ import Testing
                     asked.append("remove left over")
                     library.leftOverVideos.removeAll { $0.id == id }
                 },
-                showInFinder: { [self] in shown.append($0) })
+                showInFinder: { [self] in shown.append($0) },
+                again: { [self] _ in asked.append("again") })
         }
     }
 
@@ -121,6 +123,61 @@ import Testing
             drawn.close()
             clean()
         }
+    }
+
+    // MARK: Transcribe again
+
+    /// Only a finished file with a kept copy can be read again: the added file is never read for it.
+    @Test func theDotsOfAFinishedFileWithAKeptCopyTranscribeItAgain() throws {
+        let cases: [(WorkState, KeptVideo?, Bool)] = [
+            (.done, Self.video(.kept, copy: Self.nowhere), true), (.done, Self.video(), false), (.done, nil, false),
+            (.failed("Made up."), Self.video(.kept, copy: Self.nowhere), false),
+            (.waiting, Self.video(.kept, copy: Self.nowhere), false),
+        ]
+        for (state, video, offered) in cases {
+            let file = Self.file("Team call.mp4", state)
+            let (model, app) = model(file, video)
+            let menu = model.menu(for: file)
+            let index = menu.items.firstIndex { $0.title == "Transcribe again" }
+            #expect((index != nil) == offered, "\(state) \(menu.items.map(\.title))")
+            if let index {
+                let item = menu.items[index]
+                _ = item.target?.perform(item.action, with: item)
+                #expect(app.asked == ["again"])
+            }
+        }
+    }
+
+    /// While it runs again the copy is being read, so there is no switch to take it away. Cancel gives the text back.
+    @Test(arguments: [false, true]) func thereIsNoKeepSwitchWhileItRunsAgain(waits: Bool) async throws {
+        let file = Self.file()
+        let app = App()
+        app.library.files = [file]
+        app.library.videos[file.id] = Self.video(.kept, copy: Self.nowhere)
+        app.library.transcribingAgain = [file.id]
+        app.library.files[0].state = waits ? .waiting : .working(0.4)
+        let shown = try Shown(app)
+        defer { shown.close() }
+        #expect(try await shown.comes(waits ? "Waiting" : "Transcribing with"))
+        #expect(shown.said.contains("Cancel"), "\(shown.said)")
+        #expect(!shown.said.contains("Keep the video"), "\(shown.said)")
+        shown.files.press(.cancel, on: app.library.files[0])
+        #expect(app.asked.last == "cancel")
+    }
+
+    /// A run that failed leaves the old text, with why over it.
+    @Test(arguments: [true, false]) func aRunThatFailedIsSaidOverTheOldText(copyIsThere: Bool) async throws {
+        let file = Self.file()
+        let app = App()
+        app.library.files = [file]
+        app.library.videos[file.id] = copyIsThere ? Self.video(.kept, copy: Self.nowhere) : Self.video(.gone)
+        app.library.againProblems[file.id] = "Made up: that didn't work."
+        let shown = try Shown(app)
+        defer { shown.close() }
+        #expect(try await shown.comes("Made up: that didn't work."))
+        #expect(shown.said.contains("The first made up line"), "\(shown.said)")
+        // Without a copy there is nothing to read again.
+        #expect(shown.said.contains("Try again") == copyIsThere, "\(shown.said)")
     }
 
     // MARK: The added file
@@ -412,8 +469,9 @@ import Testing
                 let about = try await shown.find("Time Machine")
                 return CGPoint(x: max(title.maxX, about.maxX) + 18 + 21, y: (title.minY + about.maxY) / 2)
             }, "the switch")
+        // A film keeps its colours under the pointer: its hand and its two buttons answer there (`WatchingTests`).
         let film = FilmButton(isPlaying: false) {}.frame(width: 320, height: 160).background(Color.black)
-        #expect(try await shows(film) { _ in CGPoint(x: 240, y: 100) }, "the video")
+        #expect(try await !shows(film) { _ in CGPoint(x: 240, y: 100) }, "the video")
         let line = Text("A made up line.").padding(20)
         #expect(
             try await shows(
@@ -511,7 +569,10 @@ import Testing
         try shown.drawn.keep("videos-without-a-transcript")
         try shown.drawn.click("Show in Finder")
         #expect(app.shown == [video.url])
-        try shown.drawn.click(at: try #require(shown.drawn.lines.first { $0.text == "Remove" }?.at))
+        // The first copy's "Remove", right of its "Show in Finder".
+        let level = try #require(shown.drawn.lines.first { $0.text.contains("Remove") }).at.y
+        try shown.drawn.click(
+            at: try await shown.drawn.find("Remove", within: CGRect(x: 135, y: level - 14, width: 110, height: 28)))
         #expect(try await shown.comes("brought back"))
         #expect(shown.said.contains("Old demo.mp4"))
         #expect(!app.asked.contains("remove left over"))

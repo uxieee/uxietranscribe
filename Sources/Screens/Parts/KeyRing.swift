@@ -10,6 +10,8 @@ import SwiftUI
     private static let tab: UInt16 = 48
     private static let arrows: Set<UInt16> = [123, 124, 125, 126]
 
+    /// Where the arrows move something, as in full screen, only Tab turns the ring on.
+    @ObservationIgnored var arrowsTurnItOn = true
     /// Nothing was pressed since the window was opened.
     @ObservationIgnored private var isUntouched = true
 
@@ -39,7 +41,7 @@ import SwiftUI
                 }
                 return
             }
-            if event.keyCode == Self.tab || (Self.arrows.contains(event.keyCode) && !isTyping) {
+            if event.keyCode == Self.tab || (arrowsTurnItOn && Self.arrows.contains(event.keyCode) && !isTyping) {
                 (shows, isUntouched) = (true, false)
             }
         default: break

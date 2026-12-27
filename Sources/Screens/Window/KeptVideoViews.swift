@@ -55,16 +55,15 @@ struct KeepRow: View {
     }
 }
 
-/// A film over the text. A click on it plays and pauses, and it answers the pointer.
+/// A film over the text. A click on it plays and pauses.
 struct FilmButton: View {
     let isPlaying: Bool
     let play: @MainActor () -> Void
 
     var body: some View {
         Button { play() } label: {
-            Pointed { isPointed in
-                Color.page.opacity(isPointed ? 0.1 : 0).contentShape(.rect)
-            }
+            // A film keeps its colours under the pointer: the hand, and on a page its two buttons, answer there.
+            Color.clear.contentShape(.rect)
         }
         .buttonStyle(.bare)
         .accessibilityLabel(isPlaying ? "Pause" : "Play")

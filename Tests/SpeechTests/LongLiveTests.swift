@@ -10,7 +10,7 @@ private let environment = ProcessInfo.processInfo.environment
 private let models = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("uxietranscribe/Models")
 
-/// Real models on long files. UXIE_LONG is "words", "hour" or "dictations". Run one at a time, in release.
+/// Real models on long files. UXIE_LONG is "words", "hour", "dictations", "times" or "subtitles". Run one at a time, in release.
 @Suite(.serialized, .timeLimit(.minutes(20)), .enabled(if: environment["UXIE_LONG"] != nil))
 struct LongLiveTests {
     init() {
@@ -176,6 +176,124 @@ struct LongLiveTests {
         }
     }
 
+    /// Made-up sentences joined with known gaps, so where each starts and stops is known: the first and the last
+    /// loud sample of its clip. Longer sentences have breaks inside, where no place is known: those are compared
+    /// with the model on that clip alone, and listed apart.
+    @Test(.enabled(if: environment["UXIE_LONG"] == "subtitles"))
+    func subtitlesFitTheSound() async throws {
+        let engine = try await loaded(.ultra)
+        func clip(_ text: String) async throws -> (words: [String], sound: [Float]) {
+            let said = try await Voice.say(text)
+            let loud = said.indices.filter { abs(said[$0]) > 0.01 }
+            let sound = Array(said[try #require(loud.first)...(try #require(loud.last))])
+            return (text.split(separator: " ").map { plain(String($0)) }, sound)
+        }
+        var short: [(words: [String], sound: [Float])] = []
+        for text in [
+            "The garden gate was painted green.", "Please bring the ladder on Saturday.",
+            "Nobody knows who left the boat there.", "The roses need water in the summer.",
+            "Our neighbor found a small blue boat.", "We walked to the station in the rain.",
+            "The letter from the bank is waiting.", "Apple trees are taller than we expected.",
+            "Good morning everyone.", "Yes.", "The benches will be painted next month.",
+            "Somebody should answer before breakfast.", "He keeps a long report about every box.",
+            "Is the window still broken?", "Not today, maybe tomorrow.", "That sounds like a good plan to me.",
+        ] {
+            #expect(text.count <= 42, "at most one line: \(text)")
+            short.append(try await clip(text))
+        }
+        var long: [(words: [String], sound: [Float])] = []
+        for text in [
+            "Good morning everyone, today I would like to talk about the garden behind the old library and the "
+                + "people who look after it.",
+            "If anybody has a spare ladder please bring it on Saturday because the apple trees are much taller "
+                + "than we expected them to be this year.",
+            "After the meeting we walked to the station while it was raining and talked about the broken window "
+                + "and who was going to pay for it.",
+        ] { long.append(try await clip(text)) }
+
+        // About ten minutes, so that parts of the long file are joined under some sentences.
+        var sound = TestSound.silence(seconds: 0.5)
+        var script: [(word: String, clip: Int)] = []
+        var places: [(start: Double, end: Double, words: [String], long: Int?)] = []
+        let gaps = [0.3, 0.5, 0.8, 0.3, 1.2, 0.4, 2.5]
+        var turn = 0
+        while sound.count < 600 * 16_000 {
+            let which = turn % 9 == 8 ? (turn / 9) % long.count : nil
+            let next = which.map { long[$0] } ?? short[(turn * 5 + turn / 16) % short.count]
+            let start = Double(sound.count) / 16_000
+            sound += next.sound
+            places.append((start, Double(sound.count) / 16_000, next.words, which))
+            script += next.words.map { ($0, places.count - 1) }
+            sound += TestSound.silence(seconds: gaps[turn % gaps.count])
+            turn += 1
+        }
+
+        try await withMediaFolder { folder in
+            let url = folder.appendingPathComponent("made-up.wav")
+            try await MediaFile.write(sound, to: url)
+            let result = try await LongTranscriber(engine: engine).transcribe(url) { _ in }
+            #expect(!result.hasGap)
+            let began = ContinuousClock.now
+            let paragraphs = Transcript.timedParagraphs(result.words)
+            let made = began.duration(to: .now) / .milliseconds(1)
+            let cues = Transcript.spoken(paragraphs.map { (.them, nil, $0.text, $0.phrases) })
+
+            // Every subtitle's words are words of the result, in order; each of those is matched to the script.
+            let heard = result.words.map { plain($0.text) }
+            let matched = matches(heard, script.map(\.word))
+            var at = 0
+            var starts: [Double] = [], ends: [Double] = [], uncompared = 0, inside: [(clip: Int, word: Int, time: Double)] = []
+            for cue in cues {
+                let count = cue.text.split(whereSeparator: \.isWhitespace).count
+                let (first, last) = (at, at + count - 1)
+                at += count
+                if let i = matched[first] {
+                    let place = places[script[i].clip]
+                    if i == 0 || script[i - 1].clip != script[i].clip {
+                        starts.append(cue.start - place.start)
+                    } else if place.long != nil {
+                        inside.append((script[i].clip, i - script.firstIndex { $0.clip == script[i].clip }!, cue.start))
+                    } else {
+                        uncompared += 1
+                    }
+                } else {
+                    uncompared += 1
+                }
+                if let i = matched[last], i == script.count - 1 || script[i + 1].clip != script[i].clip {
+                    ends.append(cue.end - places[script[i].clip].end)
+                }
+            }
+            #expect(at == heard.count, "every word is in a subtitle")
+
+            var alone: [Int: [TimedWord]] = [:]
+            for i in long.indices { alone[i] = try await engine.transcribeTimed(long[i].sound, reuse: nil) }
+            let insideErrors = inside.compactMap { cut -> Double? in
+                let place = places[cut.clip]
+                guard let which = place.long, let words = alone[which],
+                    let j = matches(words.map { plain($0.text) }, place.words).first(where: { $0.value == cut.word })?.key
+                else { return nil }
+                return cut.time - place.start - (words[j].start + 0.2)
+            }
+            func spread(_ errors: [Double]) -> String {
+                let sorted = errors.map(abs).sorted()
+                guard !sorted.isEmpty else { return "none" }
+                return String(
+                    format: "%d: middle %.2f s, 95 of 100 within %.2f s, worst %.2f s, from %.2f to %.2f s",
+                    sorted.count, sorted[sorted.count / 2], sorted[sorted.count * 95 / 100], sorted.last!,
+                    errors.min()!, errors.max()!)
+            }
+            print(String(
+                format: "SUBTITLES audio %.0f s, %d clips, %d words heard of %d, %d matched, %d subtitles, "
+                    + "%d with a start that has no place to compare, paragraphs with times made in %.1f ms",
+                result.seconds, places.count, heard.count, script.count, matched.count, cues.count, uncompared, made))
+            print("SUBTITLES starts " + spread(starts))
+            print("SUBTITLES spoken ends " + spread(ends))
+            print("SUBTITLES starts inside a long sentence, against the model on that clip alone " + spread(insideErrors))
+            #expect(starts.count > 100 && ends.count > 100)
+            #expect((starts + ends + insideErrors).allSatisfy { abs($0) <= 0.5 })
+        }
+    }
+
     private func loaded(_ id: ModelID) async throws -> Engine {
         let engine = Engine(store: ModelStore(root: models, speeds: URL(filePath: "/dev/null"), fetch: { _, _, _ in }))
         try await engine.load(id)
@@ -205,6 +323,31 @@ struct LongLiveTests {
         }
         return Array(sound.prefix(Int(seconds * 16_000)))
     }
+}
+
+private func plain(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+/// Which word of `script` each word of `heard` is: the most that are the same, in the order of both.
+private func matches(_ heard: [String], _ script: [String]) -> [Int: Int] {
+    var best = [[Int]](repeating: [Int](repeating: 0, count: script.count + 1), count: heard.count + 1)
+    for i in heard.indices.reversed() {
+        for j in script.indices.reversed() {
+            best[i][j] = heard[i] == script[j] ? best[i + 1][j + 1] + 1 : max(best[i + 1][j], best[i][j + 1])
+        }
+    }
+    var found: [Int: Int] = [:]
+    var (i, j) = (0, 0)
+    while i < heard.count, j < script.count {
+        if heard[i] == script[j] {
+            found[i] = j
+            (i, j) = (i + 1, j + 1)
+        } else if best[i + 1][j] >= best[i][j + 1] {
+            i += 1
+        } else {
+            j += 1
+        }
+    }
+    return found
 }
 
 /// The memory macOS counts against this process, in MB.

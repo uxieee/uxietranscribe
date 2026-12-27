@@ -31,15 +31,39 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         }
     }
 
-    /// The film of the screen: whether the switch is on, and what records it.
+    /// The film of the screen: whether the switch is on, what records it, and what there is to choose from.
     public struct Screen {
         let isOn: () -> Bool
+        /// Asked without macOS putting up its question.
+        let isAllowed: () -> Bool
+        /// What can be filmed just now.
+        let look: @MainActor () async -> FilmSight
+        /// The app whose window meetings film. Nil: the full screen.
+        let remembered: () -> FilmedApp?
+        let remember: (FilmedApp?) -> Void
         let make: () -> any ScreenRecording
 
-        public init(isOn: @escaping () -> Bool, make: @escaping () -> any ScreenRecording) {
+        public init(
+            isOn: @escaping () -> Bool, isAllowed: @escaping () -> Bool = { true },
+            look: @escaping @MainActor () async -> FilmSight = { FilmSight() },
+            remembered: @escaping () -> FilmedApp? = { nil }, remember: @escaping (FilmedApp?) -> Void = { _ in },
+            make: @escaping () -> any ScreenRecording
+        ) {
             self.isOn = isOn
+            self.isAllowed = isAllowed
+            self.look = look
+            self.remembered = remembered
+            self.remember = remember
             self.make = make
         }
+    }
+
+    /// What is or will be filmed, and how it is named.
+    private struct Pick {
+        /// Nil: the screen the pointer is on.
+        var choice: FilmChoice?
+        var target: FilmState.Target
+        var name: String?
     }
 
     public typealias TurnMaker = (_ me: [TimedWord], _ them: [TimedWord], _ leftOut: [LeftOut]) -> [Turn]
@@ -69,8 +93,12 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         var leftOutFrom: Double?
         var unwritten: Set<Side> = []
         var film: (any ScreenRecording)?
-        /// The film has its first picture.
+        /// The film has a picture of what is chosen.
         var isFilming = false
+        var pick: Pick?
+        /// Chosen while it records, also before the film was started.
+        var isChosen = false
+        var black: FilmBlack?
         var seconds: Double { elapsed() / .seconds(1) }
     }
 
@@ -87,6 +115,10 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
     private let mac: MacFacts
     private let microphoneUID: () -> String?
     private let screen: Screen?
+    /// Chosen for the next meeting, this once.
+    private var next: Pick?
+    /// What could be filmed when last looked.
+    private var seen = FilmSight()
     /// The picture stands still: a dictation, or the seconds after one.
     private var isStill = false
     private var stillEnding: Task<Void, Never>?
@@ -230,6 +262,7 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         ticking?.cancel()
         let film = current?.film
         current = nil
+        refreshFilm()
         mac.keepAwake(false)
         library.meetings.removeAll { $0.id == id }
         try? store.deleteMeeting(id)
@@ -260,6 +293,7 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         }
         ticking?.cancel()
         current = nil
+        refreshFilm()
         isBusy = true
         let wakesBefore = wakes
         let length = recording.seconds
@@ -300,8 +334,92 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
 
     // MARK: The screen
 
+    /// Call at launch: the screens then know whether there is anything to choose.
+    public func refreshFilm() {
+        let state = filmState()
+        if library.film != state { library.film = state }
+    }
+
+    /// For the list, each time it opens.
+    public func filmable() async -> Filmable {
+        if let screen { seen = await screen.look() }
+        refreshFilm()
+        return Filmable(screens: seen.screens, apps: seen.apps, chosen: (current?.pick ?? upcoming()).choice)
+    }
+
+    /// Before a meeting, for the next one; while it records, at once, and the sound goes on.
+    public func film(_ choice: FilmChoice) {
+        guard let screen, screen.isOn(), screen.isAllowed() else { return }
+        let picked = pick(choice)
+        switch choice {
+        case .screen: screen.remember(nil)
+        case .window(let id): if let app = seen.app(of: id) { screen.remember(app) }
+        // "Stop filming" is for this meeting only.
+        case .stop: break
+        }
+        guard current != nil else {
+            if choice != .stop { next = picked }
+            return refreshFilm()
+        }
+        guard let film = current?.film else { return }
+        current?.pick = picked
+        current?.isChosen = true
+        current?.black = nil
+        current?.isFilming = false
+        show()
+        film.choose(choice)
+    }
+
+    private func pick(_ choice: FilmChoice) -> Pick {
+        switch choice {
+        case .screen(let id):
+            // With one screen it needs no name.
+            let name = seen.screens.count > 1 ? seen.screens.first { $0.id == id }?.name : nil
+            return Pick(choice: choice, target: .screen, name: name)
+        case .window(let id):
+            let app = seen.apps.first { $0.windows.contains { $0.id == id } }
+            return Pick(choice: choice, target: .window, name: app?.name)
+        case .stop:
+            return Pick(choice: choice, target: .nothing)
+        }
+    }
+
+    /// What the next meeting will film. A remembered app without exactly one window has no choice yet.
+    private func upcoming() -> Pick {
+        if let next { return next }
+        if let app = screen?.remembered() {
+            let windows = seen.windows(of: app.id)
+            return Pick(choice: windows.count == 1 ? .window(windows[0].id) : nil, target: .window, name: app.name)
+        }
+        return Pick(choice: seen.underPointer.map(FilmChoice.screen), target: .screen)
+    }
+
+    /// As a meeting's film starts.
+    private func starting() -> (Pick, FilmBlack?) {
+        if let next { return (next, nil) }
+        var pick = upcoming()
+        if screen?.remembered() != nil {
+            guard pick.choice == nil else { return (pick, nil) }
+            // None or several: none is taken, and never the full screen in its place.
+            pick.choice = .stop
+            return (pick, .chooseWindow)
+        }
+        return (seen.underPointer.map { self.pick(.screen($0)) } ?? pick, nil)
+    }
+
+    private func filmState() -> FilmState? {
+        guard let screen, screen.isOn(), screen.isAllowed() else { return nil }
+        guard let current else {
+            let pick = upcoming()
+            return FilmState(target: pick.target, name: pick.name)
+        }
+        guard current.film != nil, let pick = current.pick else { return nil }
+        return FilmState(target: pick.target, name: pick.name, black: current.black)
+    }
+
     /// Turned off, the film ends at once and the sound goes on. Turned on, it counts from the next meeting.
     public func screenSwitched(_ on: Bool) {
+        defer { refreshFilm() }
         guard !on, let recording = current, let film = recording.film else { return }
         current?.film = nil
         current?.isFilming = false
@@ -312,20 +430,44 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
     /// The film starts beside the sound, which never waits for it.
     private func begin(_ film: any ScreenRecording, of id: UUID, in place: URL) {
         current?.film = film
+        current?.pick = upcoming()
         film.onFailed = { [weak self, weak film] in
             guard let film else { return }
             self?.lostPicture(film, refused: false)
         }
+        film.onBlack = { [weak self, weak film] black in
+            guard let self, let film, current?.film === film else { return }
+            current?.black = black
+            if black != nil { current?.isFilming = false }
+            show()
+        }
+        film.onPicture = { [weak self, weak film] in
+            guard let self, let film, current?.film === film else { return }
+            current?.isFilming = true
+            show()
+        }
         if isStill { film.hold(true) }
+        show()
         Task {
+            if let screen { seen = await screen.look() }
+            // Stopped meanwhile, which has seen to the film.
+            guard current?.film === film else { return }
+            if current?.isChosen == false {
+                let (pick, black) = starting()
+                current?.pick = pick
+                current?.black = black
+            }
+            next = nil
+            show()
+            let choice = current?.pick?.choice
             do {
-                try await film.start(to: place.appending(path: Self.filmName))
+                try await film.start(to: place.appending(path: Self.filmName), filming: choice)
             } catch {
                 return lostPicture(film, refused: error is ScreenRefused)
             }
             // Over meanwhile: then it films no longer than the meeting.
             guard current?.film === film else { return await film.stop() }
-            current?.isFilming = true
+            if let now = current, now.pick?.choice == choice { current?.isFilming = now.black == nil && choice != .stop }
             change(id) { $0.hasVideo = true }
             show()
         }
@@ -456,7 +598,8 @@ public enum MicrophoneAccess: Sendable { case allowed, notAsked, refused }
         guard let recording = current else { return }
         library.live?.notice = recording.leftOutFrom != nil ? .voiceLeftOut : notice
         // While the picture stands still nothing of the screen is kept, and it isn't said that it is.
-        library.live?.filming = recording.isFilming && !isStill
+        library.live?.filming = recording.isFilming && recording.black == nil && !isStill
+        refreshFilm()
     }
 
     private func say(_ problem: MeetingNotice) {

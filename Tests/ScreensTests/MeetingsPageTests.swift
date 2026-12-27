@@ -411,6 +411,9 @@ import Testing
         let tallest = areas.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
         let text = try #require(tallest)
         let content = try #require(drawn.window.contentView)
+        // Tests run before leave their windows off the screen, and the first flush commits what those have pending:
+        // over 100 ms that is none of this page's. So it is done before the first frame, which is measured as before.
+        CATransaction.flush()
         var frames: [Double] = []
         for step in 1...120 {
             let start = ContinuousClock.now

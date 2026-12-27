@@ -82,6 +82,42 @@ import UniformTypeIdentifiers
     /// How often the lines were worked out.
     @ObservationIgnored private(set) var linesMade = 0
 
+    /// Opens the film over the screen. The window sets it.
+    @ObservationIgnored var enterFullScreen: () -> Void = {}
+
+    /// The subtitles on the picture, remembered, for both pages alike.
+    var showsSubtitles: Bool {
+        get { settings?.value.subtitles ?? subtitlesHere }
+        set { if let settings { settings.value.subtitles = newValue } else { subtitlesHere = newValue } }
+    }
+    /// Where the choice is kept without a settings store.
+    private var subtitlesHere = true
+
+    /// Made once for each text, not for every tick of the player.
+    @ObservationIgnored private var madeSubtitles: (turns: [Turn], subtitles: [Subtitle]?)?
+
+    /// What the film of a meeting is watched with, on the page and in full screen.
+    func watching(_ meeting: Meeting) -> Watching {
+        if madeSubtitles?.turns != meeting.turns {
+            madeSubtitles = (
+                meeting.turns, Transcript.hasSubtitles(meeting) ? Transcript.subtitles(meeting) : nil)
+        }
+        return Watching(
+            player: player, subtitles: madeSubtitles?.subtitles, names: meeting.speakers, isFile: false,
+            showsSubtitles: showsSubtitles, toggleSubtitles: { [weak self] in self?.showsSubtitles.toggle() },
+            play: { [weak self] in self?.play() }, jump: { [weak self] in self?.jump(to: $0) },
+            enter: { [weak self] in
+                self?.keepShown()
+                self?.enterFullScreen()
+            }, me: meeting.peaksMe, them: meeting.peaksThem, spans: meeting.spans, seconds: meeting.seconds)
+    }
+
+    /// The film of that meeting while it is the one on show and the player holds it, for full screen.
+    func film(of id: UUID) -> Watching? {
+        guard let shown, shown.id == id, showsPicture(shown) else { return nil }
+        return watching(shown)
+    }
+
     /// The meeting was filmed, and video is on.
     func hasFilm(_ meeting: Meeting) -> Bool { showsVideo && meeting.hasVideo }
 
@@ -111,7 +147,7 @@ import UniformTypeIdentifiers
                     if let self, let button { popUp(folders.moveMenu(for: meeting.id), button) }
                 })
         }
-        // The mockup's order: speakers before the Finder, where they are offered.
+        // Speakers before the Finder, where they are offered.
         if !isBeingRecorded(meeting) {
             if let speakers, speakers.isShown, meeting.state == .done, meeting.spans.isEmpty {
                 // It says why when it can't be done.
@@ -214,15 +250,8 @@ import UniformTypeIdentifiers
         let panel = NSSavePanel()
         panel.nameFieldStringValue = Self.suggestedName(meeting)
         panel.allowedContentTypes = [.plainText]
-        let done: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            MainActor.assumeIsolated {
-                if response == .OK, let url = panel.url { self?.save(meeting, to: url) }
-            }
-        }
-        if let window = NSApp.keyWindow {
-            panel.beginSheetModal(for: window, completionHandler: done)
-        } else {
-            panel.begin(completionHandler: done)
+        SystemLook.present(panel) { [weak self] in
+            if let url = panel.url { self?.save(meeting, to: url) }
         }
     }
 
@@ -261,7 +290,8 @@ final class PictureView: NSView {
         super.init(frame: .zero)
         let picture = AVPlayerLayer(player: player)
         picture.videoGravity = .resizeAspect
-        picture.backgroundColor = NSColor(Color.ink).cgColor
+        // Black beside the film, as in full screen.
+        picture.backgroundColor = .black
         layer = picture
         wantsLayer = true
         setAccessibilityLabel("Screen recording")
@@ -282,12 +312,12 @@ struct MeetingsPage: View {
     /// Nil, or without a list of people, names can't be clicked: the page is as it was.
     var speakers: SpeakersModel?
     typealias Split = SplitPage<AnyView, AnyView>
-    /// Above the list and the card, under the bar at the top of the window.
-    private static let pictureHeight: CGFloat = 262
 
     @Bindable var model: MeetingsModel
     /// Behind the "more" button, for its menu to open at.
     @State private var moreButton = NSView()
+    /// What the film and the text under it have between them.
+    @State private var filmRoom = FilmRoom()
     @Namespace private var marker
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -463,8 +493,11 @@ struct MeetingsPage: View {
         } else {
             switch meeting.state {
             case .done:
-                if model.showsPicture(meeting) { picture }
-                transcript(meeting)
+                VStack(alignment: .leading, spacing: 0) {
+                    if model.showsPicture(meeting) { picture(meeting) }
+                    transcript(meeting)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { filmRoom.height = $0 }
                 if !meeting.isRecordingGone { playerBar(meeting) }
             case .waiting:
                 middle { Text(model.library.waitsForModel ? "Waiting for a model" : "Waiting").font(.system(size: 17)) }
@@ -506,12 +539,11 @@ struct MeetingsPage: View {
     }
 
     /// The screen recording, which stays while the text scrolls under it. Smaller in a small window.
-    private var picture: some View {
-        Picture(player: model.player.player)
+    private func picture(_ meeting: Meeting) -> some View {
+        FilmView(watching: model.watching(meeting))
             // Across the card. The film keeps its own shape inside.
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 150, maxHeight: Self.pictureHeight)
-            .overlay { FilmButton(isPlaying: model.player.isPlaying) { model.play() } }
+            .frame(minHeight: FilmHeight.lowest(room: filmRoom.height, besides: 16), maxHeight: FilmHeight.drawn)
             .clipShape(.rect(cornerRadius: 16))
             .padding(EdgeInsets(top: 16, leading: 30, bottom: 0, trailing: 30))
     }

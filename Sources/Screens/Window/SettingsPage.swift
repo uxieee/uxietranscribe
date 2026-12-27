@@ -163,8 +163,8 @@ struct SettingsPage: View {
 
     /// What is filmed and the room it takes. The README says the rest.
     static let screenNote =
-        "Films the screen your pointer is on when the meeting starts, with everything on it. Ask the others first. "
-        + "Up to 1\u{a0}GB an hour."
+        "Films the screen your pointer is on, or what you chose last. Ask the others first. "
+        + "Up to 1\u{a0}GB an hour. One window narrows the picture, not the sound."
     static let screenRefused = "macOS isn't allowing it yet"
 
     /// The chosen microphone stays in the list when it is unplugged, so the choice isn't lost. One with its

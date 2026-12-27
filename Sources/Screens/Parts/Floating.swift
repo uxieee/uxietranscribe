@@ -8,7 +8,7 @@ enum Floating {
 }
 
 extension Shape {
-    /// The pills' shape in one colour, with its shadow: `--dark` in the mockup.
+    /// The pills' shape in one colour, with its shadow.
     func floating(_ fill: Color) -> some View {
         self.fill(fill).shadow(color: .black.opacity(0.3), radius: 8, y: 5)
     }

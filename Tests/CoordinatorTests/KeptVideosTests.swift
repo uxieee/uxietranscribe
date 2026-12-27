@@ -149,7 +149,7 @@ private func lock(_ url: URL, _ on: Bool) {
         }
     }
 
-    // MARK: Check 1
+    // MARK: The switch
 
     @Test func withTheSwitchOffNothingIsCopied() async throws {
         let w = World()
@@ -189,7 +189,7 @@ private func lock(_ url: URL, _ on: Bool) {
         #expect(w.library.videos[film.id]?.hasPicture == true)
     }
 
-    // MARK: Check 2
+    // MARK: The copy
 
     @Test(arguments: [true, false]) func aCopyIsWholeAndLiesWhereBackupsDontGo(clones: Bool) async throws {
         let w = World()
@@ -276,7 +276,7 @@ private func lock(_ url: URL, _ on: Bool) {
         #expect(try Data(contentsOf: #require(w.library.videos[file.id]?.copy)) == Data("made-up pictures".utf8))
     }
 
-    // MARK: Check 10
+    // MARK: A copy that waited
 
     /// What a quit leaves of a copy that waited: the mark that it is wanted.
     @Test func aCopyThatWaitedForAMeetingStartsAlsoAfterAQuit() async throws {
@@ -303,7 +303,7 @@ private func lock(_ url: URL, _ on: Bool) {
         #expect(w.kept.isEmpty)
     }
 
-    // MARK: Check 3
+    // MARK: The person's own file
 
     @Test(arguments: [true, false]) func thePersonsFileIsOnlyRead(clones: Bool) async throws {
         let w = World()
@@ -355,7 +355,7 @@ private func lock(_ url: URL, _ on: Bool) {
         #expect(try FileManager.default.attributesOfItem(atPath: copy.path)[.type] as? FileAttributeType == .typeRegular)
     }
 
-    // MARK: Check 4
+    // MARK: Meetings and free space first
 
     @Test func noCopyStartsWhileAMeetingRecords() async throws {
         let w = World()
@@ -414,7 +414,7 @@ private func lock(_ url: URL, _ on: Bool) {
         #expect(w.kept.isEmpty)
     }
 
-    // MARK: Check 6
+    // MARK: Copies found again, also without a text
 
     @Test func aCopyWithoutATextIsShownAndStaysUntilRemoved() async throws {
         let w = World()
@@ -482,7 +482,7 @@ private func lock(_ url: URL, _ on: Bool) {
         #expect(w.library.source(of: file) == w.library.videos[file.id]?.copy)
     }
 
-    // MARK: Check 7
+    // MARK: Keeping one later, and deleting
 
     enum Difference: CaseIterable { case size, date, gone, neverSeen }
 
@@ -644,7 +644,7 @@ private func lock(_ url: URL, _ on: Bool) {
         #expect(w.asked == 2)
     }
 
-    // MARK: T73
+    // MARK: Asked for again, refused, or changed outside the app
 
     /// Holds a copy between two pieces until it is let go.
     private func held(_ w: World) -> OSAllocatedUnfairLock<(reached: Bool, open: Bool)> {
@@ -700,7 +700,7 @@ private func lock(_ url: URL, _ on: Bool) {
         #expect(w.kept == [w.name(file)])
     }
 
-    /// Check 3: switched off or removed while it is copied, and the app is gone before the copy has cleared up.
+    /// Switched off or removed while it is copied, and the app is gone before the copy has cleared up.
     @Test func removedWhileCopyingAndThenAQuitIsNotMadeAgain() async throws {
         let w = World()
         w.isOn = true
@@ -719,7 +719,7 @@ private func lock(_ url: URL, _ on: Bool) {
         hold.withLock { $0.open = true }
     }
 
-    /// Check 5: merely looking at the added file makes macOS ask for access to another disk, so neither the start nor
+    /// Merely looking at the added file makes macOS ask for access to another disk, so neither the start nor
     /// the page does. With the files gone, what they say shows that they didn't look.
     @Test func neitherTheStartNorThePageLooksAtTheAddedFile() async throws {
         let w = World()
@@ -775,7 +775,7 @@ private func lock(_ url: URL, _ on: Bool) {
         #expect(w.kept.isEmpty)
     }
 
-    /// Check 4: a copy the person changed is theirs from then on, and the app says that it was changed.
+    /// A copy the person changed is theirs from then on, and the app says that it was changed.
     @Test(arguments: [true, false]) func aCopyChangedOutsideIsSaidAndLeftAlone(sameSize: Bool) async throws {
         let w = World()
         w.isOn = true

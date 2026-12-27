@@ -1,7 +1,7 @@
 import Contracts
 import SwiftUI
 
-/// The Detailed pill from the mockup: ink, in every appearance.
+/// The Detailed pill: ink, in every appearance.
 struct PillView: View {
     static let height: CGFloat = 40
 

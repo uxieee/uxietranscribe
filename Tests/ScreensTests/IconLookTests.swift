@@ -5,7 +5,7 @@ import Testing
 
 /// The icons are the ones the design draws.
 @Suite struct IconLookTests {
-    /// Each of these is another picture than the mockup's: two sheets for two rounded squares, a sheet with a plus
+    /// Each of these is another picture than the design's: two sheets for two rounded squares, a sheet with a plus
     /// for a plain one, three sliders for two, outlined bars for filled ones.
     @Test(arguments: ["\"doc.on.doc\"", "\"doc.badge.plus\"", "\"slider.horizontal.3\"", "\"chart.bar\""])
     func noIconThatDiffers(name: String) throws {

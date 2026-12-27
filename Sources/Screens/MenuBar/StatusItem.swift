@@ -17,7 +17,7 @@ import SwiftUI
         width: PanelView.width + MenuPanel.margins.left + MenuPanel.margins.right, height: 400)
     private var outsideClicks: Any?
     private var closedAt = -Double.infinity
-    let place = PanelPlace()
+    let place: PanelPlace
     let recorder: ShortcutRecorder
 
     /// - Parameters:
@@ -29,8 +29,10 @@ import SwiftUI
         meetings: MeetingActions = MeetingActions(), settings: SettingsStore? = nil,
         microphones: @escaping () -> [(uid: String, name: String)] = { [] },
         choosingShortcut: @escaping (Bool) -> Void = { _ in },
-        screenAccess: @escaping () -> ScreenAccess = { .unknown }, showsVideo: Bool = false
+        screenAccess: @escaping () -> ScreenAccess = { .unknown }, showsVideo: Bool = false,
+        film: FilmActions = FilmActions()
     ) {
+        place = PanelPlace(film: film)
         recorder = ShortcutRecorder(onCapturing: choosingShortcut)
         self.model = model
         self.library = library
@@ -55,7 +57,7 @@ import SwiftUI
         let ring = (panel as? MenuPanel)?.ring ?? KeyRing()
         let dropping = Dropping(place: place) {
             view.clipShape(.rect(cornerRadius: 24))
-                // The mockup's edge of the card, and its shadow.
+                // The card's edge, and its shadow.
                 .background { RoundedRectangle(cornerRadius: 24).fill(Color.page).shadow(color: .black.opacity(0.25), radius: 14, y: 12) }
                 .overlay { RoundedRectangle(cornerRadius: 24).inset(by: -1).strokeBorder(.black.opacity(0.06)) }
                 .padding(
@@ -117,7 +119,7 @@ import SwiftUI
         panel.orderOut(nil)
         // The real shortcut works again, however the panel was closed.
         recorder.stop()
-        place.showsSettings = false
+        place.startOver()
         place.isShown = false
         panelChanged(false)
     }

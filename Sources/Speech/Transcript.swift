@@ -73,7 +73,7 @@ public enum Transcript {
         return marks
     }
 
-    private static func endsSentence(_ word: String) -> Bool {
+    static func endsSentence(_ word: String) -> Bool {
         let last = word.reversed().drop { "\"')]\u{201D}\u{2019}".contains($0) }.first
         return last.map { ".?!\u{2026}".contains($0) } ?? false
     }
@@ -85,7 +85,7 @@ public enum Transcript {
     /// The same paragraphs, each with the time of its first word. Nobody is named in them.
     public static func timedParagraphs(_ words: [TimedWord]) -> [Paragraph] {
         grouped(words, pause: paragraphPause).map {
-            Paragraph(start: $0[0].start, speaker: nil, text: text($0), marks: marks($0))
+            Paragraph(start: $0[0].start, speaker: nil, text: text($0), marks: marks($0), phrases: phrases($0))
         }
     }
 
@@ -163,6 +163,7 @@ public enum Transcript {
             var turn = $0.turn
             let marks = marks($0.words)
             turn.marks = marks.isEmpty ? nil : marks
+            turn.phrases = phrases($0.words)
             return turn
         }
     }
@@ -248,7 +249,7 @@ public enum Transcript {
     }
 
     /// "[missing]" and the like stand for something that isn't a word.
-    private static func isMark(_ word: TimedWord) -> Bool { word.text.hasPrefix("[") }
+    static func isMark(_ word: TimedWord) -> Bool { word.text.hasPrefix("[") }
 
     private static func plain(_ word: TimedWord) -> String {
         isMark(word) ? "" : word.text.lowercased().filter { $0.isLetter || $0.isNumber }

@@ -89,7 +89,9 @@ public enum SpeakerSearch: Equatable, Sendable { case done, recordingGone, would
         meetings.onTranscribed = { [weak self] id, me, them, before in
             self?.transcribed(meeting: id, me: me, them: them, before: before)
         }
-        files.onTranscribed = { [weak self] id, words in self?.transcribed(file: id, words: words) }
+        files.onTranscribed = { [weak self] id, words, before in
+            self?.transcribed(file: id, words: words, before: before)
+        }
     }
 
     /// For tests: returns once nothing is waiting or running.
@@ -113,10 +115,16 @@ public enum SpeakerSearch: Equatable, Sendable { case done, recordingGone, would
         enqueue { await $0.find(.meeting(me: me, them: them), of: id, text: text, before: before) }
     }
 
-    private func transcribed(file id: UUID, words: [TimedWord]) {
+    /// As for a meeting: a file transcribed again shows the speakers found before at once.
+    private func transcribed(file id: UUID, words: [TimedWord], before: [Paragraph]) {
+        let text = texts[id, default: 0] + 1
+        texts[id] = text
+        if let file = library.files.first(where: { $0.id == id }), !file.spans.isEmpty {
+            files.update(id) { $0.paragraphs = rules.paragraphs(words, file.spans) }
+        }
         guard settings().findSpeakers else { return }
-        let text = texts[id, default: 0]
-        enqueue { await $0.find(.file(words), of: id, text: text) }
+        let lines = before.map { Turn(side: .them, start: $0.start, text: $0.text, speaker: $0.speaker) }
+        enqueue { await $0.find(.file(words), of: id, text: text, before: lines) }
     }
 
     // MARK: Finding

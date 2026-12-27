@@ -158,6 +158,7 @@ import TextRules
             isOn: { settings.value.keepVideo }, setOn: { settings.value.keepVideo = $0 }, freeSpace: freeSpace)
         files.onAdded = videos.added
         files.onDeleted = videos.dropped
+        files.lookAtCopy = videos.look
 
         let library = library
         var meetingAwake: (any NSObjectProtocol)?
@@ -177,7 +178,9 @@ import TextRules
         let screen = places.isReal
             ? soundStart.map { zero in
                 MeetingController.Screen(
-                    isOn: { settings.value.recordScreen }, make: { ScreenVideo(zero: { zero() }) })
+                    isOn: { settings.value.recordScreen }, isAllowed: Permissions.canSeeScreen,
+                    look: { await FilmSight.now() }, remembered: { settings.value.filmApp },
+                    remember: { settings.value.filmApp = $0 }, make: { ScreenVideo(zero: { zero() }) })
             } : nil
         let meetings = MeetingController(
             folder: places.data.appending(path: "Meetings"), library: library, store: store ?? NoLibrary(),
@@ -229,7 +232,8 @@ import TextRules
                 places: places, store: store, library: library, meetings: meetings, files: files,
                 transcriber: transcriber, settings: { settings.value })
         }
-        meetingPill = MeetingPillPanel(library: library, actions: meetingActions)
+        let filmActions = FilmActions(list: { await meetings.filmable() }, choose: meetings.film)
+        meetingPill = MeetingPillPanel(library: library, actions: meetingActions, film: filmActions)
         let meetingPill = meetingPill
 
         pill = PillPanel(model: model)
@@ -242,7 +246,7 @@ import TextRules
                 add: files.add, cancel: files.cancel, retry: files.retry, delete: files.delete, rename: files.rename,
                 look: videos.look, lookAtOriginal: videos.lookAtOriginal, keep: videos.keep,
                 removeLeftOver: videos.removeLeftOver,
-                showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([$0]) }),
+                showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([$0]) }, again: files.transcribeAgain),
             meetings: meetingActions, screenAccess: screenAccess, showsVideo: true,
             speakers: speakers?.actions ?? SpeakerActions())
         setup = SetupFlow(
@@ -270,7 +274,7 @@ import TextRules
         statusItem = StatusItem(
             model: model, open: window.show, fix: { links.parts?.fix($0) }, stop: controller.stopFromClick,
             pages: Self.pages, library: library, meetings: meetingActions, settings: settings, microphones: microphones,
-            choosingShortcut: tap.setPaused, screenAccess: screenAccess, showsVideo: true)
+            choosingShortcut: tap.setPaused, screenAccess: screenAccess, showsVideo: true, film: filmActions)
         // An open panel has the keyboard, and Esc closes it.
         statusItem.panelChanged = tap.setPanelOpen
 
@@ -333,6 +337,7 @@ import TextRules
         videos.start()
         // After the files' queue, which the meetings' transcripts go to the front of.
         meetings.recover()
+        meetings.refreshFilm()
         followTheDay()
         // Settings gives up when its window loses the keyboard. If it is ever closed without having had it, this does.
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [tap] _ in

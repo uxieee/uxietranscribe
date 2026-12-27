@@ -21,6 +21,8 @@ public struct FileActions {
     /// Removes a kept video whose text is gone.
     public var removeLeftOver: @MainActor (UUID) -> Void
     public var showInFinder: @MainActor (URL) -> Void
+    /// Transcribes a finished file again from its kept copy.
+    public var again: @MainActor (UUID) -> Void
 
     public init(
         add: @escaping @MainActor ([URL]) -> Void = { _ in }, cancel: @escaping @MainActor (UUID) -> Void = { _ in },
@@ -30,7 +32,8 @@ public struct FileActions {
         lookAtOriginal: @escaping @MainActor (UUID) -> Void = { _ in },
         keep: @escaping @MainActor (UUID, Bool) -> Void = { _, _ in },
         removeLeftOver: @escaping @MainActor (UUID) -> Void = { _ in },
-        showInFinder: @escaping @MainActor (URL) -> Void = { _ in }
+        showInFinder: @escaping @MainActor (URL) -> Void = { _ in },
+        again: @escaping @MainActor (UUID) -> Void = { _ in }
     ) {
         self.add = add
         self.cancel = cancel
@@ -42,6 +45,7 @@ public struct FileActions {
         self.keep = keep
         self.removeLeftOver = removeLeftOver
         self.showInFinder = showInFinder
+        self.again = again
     }
 }
 
@@ -118,6 +122,41 @@ enum FileRow {
     private let settings: SettingsStore?
     /// Where the choice is kept without a settings store.
     private var timesHere = false
+
+    /// Opens the film over the screen. The window sets it.
+    @ObservationIgnored var enterFullScreen: () -> Void = {}
+
+    /// The subtitles on the picture, remembered, for both pages alike.
+    var showsSubtitles: Bool {
+        get { settings?.value.subtitles ?? subtitlesHere }
+        set { if let settings { settings.value.subtitles = newValue } else { subtitlesHere = newValue } }
+    }
+    /// Where the choice is kept without a settings store.
+    private var subtitlesHere = true
+
+    /// Made once for each text, not for every tick of the player.
+    @ObservationIgnored private var madeSubtitles: (paragraphs: [Paragraph], subtitles: [Subtitle]?)?
+
+    /// What a file's kept video is watched with, on the page and in full screen.
+    func watching(_ file: FileText) -> Watching {
+        if madeSubtitles?.paragraphs != file.paragraphs {
+            madeSubtitles = (file.paragraphs, Transcript.hasSubtitles(file) ? Transcript.subtitles(file) : nil)
+        }
+        return Watching(
+            player: player, subtitles: madeSubtitles?.subtitles, names: file.speakers, isFile: true,
+            showsSubtitles: showsSubtitles, toggleSubtitles: { [weak self] in self?.showsSubtitles.toggle() },
+            play: { [weak self] in self?.play() }, jump: { [weak self] in self?.jump(to: $0) },
+            enter: { [weak self] in
+                self?.keepShown()
+                self?.enterFullScreen()
+            })
+    }
+
+    /// The film of that file while it is the one on show and the player holds it, for full screen.
+    func film(of id: UUID) -> Watching? {
+        guard let shown, shown.id == id, library.videos[id]?.copy != nil, player.hasPicture else { return nil }
+        return watching(shown)
+    }
 
     init(
         library: Library, actions: FileActions, copier: Copier = Copier(), settings: SettingsStore? = nil,
@@ -218,6 +257,11 @@ enum FileRow {
                 })
         }
         if let findSpeakers { menu.addItem(actionItem("Find speakers", "person.2", findSpeakers)) }
+        // From the kept copy only: without one there is nothing to read again.
+        if file.state == .done, library.videos[file.id]?.copy != nil {
+            menu.addItem(
+                actionItem("Transcribe again", "arrow.triangle.2.circlepath") { [actions] in actions.again(file.id) })
+        }
         // While it waits or is worked on, Cancel is what removes it.
         if FileRow.buttons(file.state, hasText: !file.text.isEmpty).contains(.delete) {
             menu.addItem(.separator())
@@ -227,6 +271,8 @@ enum FileRow {
         }
         return menu
     }
+
+    func transcribeAgain(_ id: UUID) { actions.again(id) }
 
     /// The file whose name is being typed.
     private(set) var renaming: UUID?
@@ -413,27 +459,15 @@ enum FileRow {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.audiovisualContent]
-        present(panel) { [weak self] in self?.add(panel.urls) }
+        SystemLook.present(panel) { [weak self] in self?.add(panel.urls) }
     }
 
     private func askWhereToSave(_ file: FileText) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = Self.suggestedName(file)
         panel.allowedContentTypes = [.plainText]
-        present(panel) { [weak self] in
+        SystemLook.present(panel) { [weak self] in
             if let self, let url = panel.url { save(words(of: file), to: url) }
-        }
-    }
-
-    /// As a sheet on the app's window.
-    private func present(_ panel: NSSavePanel, chosen: @escaping @MainActor () -> Void) {
-        let done: (NSApplication.ModalResponse) -> Void = { response in
-            if response == .OK { MainActor.assumeIsolated { chosen() } }
-        }
-        if let window = NSApp.keyWindow {
-            panel.beginSheetModal(for: window, completionHandler: done)
-        } else {
-            panel.begin(completionHandler: done)
         }
     }
 }
@@ -445,6 +479,8 @@ struct FilesPage: View {
     let settings: SettingsStore
     /// Behind the "more" button, for its menu to open at.
     @State private var moreButton = NSView()
+    /// What the film and the text under it have between them.
+    @State private var filmRoom = FilmRoom()
     @Namespace private var marker
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -609,6 +645,7 @@ struct FilesPage: View {
                 if let note = speakers?.note(about: file.id) {
                     MessageLine(text: note).padding(EdgeInsets(top: 14, leading: 34, bottom: 0, trailing: 34))
                 }
+                againProblem(file)
                 content(file)
             }
         } else if model.library.files.isEmpty {
@@ -621,6 +658,18 @@ struct FilesPage: View {
             }
         } else {
             middle { Text("Choose a file in the list.").foregroundStyle(Color.sub) }
+        }
+    }
+
+    /// Why the last run over the kept copy left the text as it was.
+    @ViewBuilder private func againProblem(_ file: FileText) -> some View {
+        if let problem = model.library.againProblems[file.id] {
+            let again: (String, @MainActor () -> Void) = ("Try again", { model.transcribeAgain(file.id) })
+            MessageLine(
+                text: problem, icon: "exclamationmark.circle",
+                action: model.library.videos[file.id]?.copy == nil ? nil : again
+            )
+            .padding(EdgeInsets(top: 14, leading: 34, bottom: 0, trailing: 34))
         }
     }
 
@@ -678,8 +727,7 @@ struct FilesPage: View {
     @ViewBuilder private func content(_ file: FileText) -> some View {
         switch file.state {
         case .done:
-            keptVideo(file)
-            reading(file, top: textTop(file, without: 31))
+            filmAndText(file, top: textTop(file, without: 31))
             playerBar(file)
         case .waiting:
             middle {
@@ -701,8 +749,7 @@ struct FilesPage: View {
                 action: ("Try again", { model.press(.retry, on: file) })
             )
             .padding(EdgeInsets(top: 14, leading: 34, bottom: 0, trailing: 34))
-            keptVideo(file)
-            reading(file, top: textTop(file, without: 18))
+            filmAndText(file, top: textTop(file, without: 18))
             playerBar(file)
         case .failed(let sentence):
             keptVideo(file)
@@ -718,8 +765,18 @@ struct FilesPage: View {
 
     // MARK: The kept video
 
+    /// The film, what is known about it, and the words under them.
+    private func filmAndText(_ file: FileText, top: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            keptVideo(file)
+            reading(file, top: top)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { filmRoom.height = $0 }
+    }
+
     @ViewBuilder private func keepSwitch(_ file: FileText) -> some View {
-        if let video = model.library.videos[file.id] {
+        // While it is read again the copy stays, so there is no switch to take it away.
+        if let video = model.library.videos[file.id], !model.library.transcribingAgain.contains(file.id) {
             if video.state == .copyChanged {
                 changed(video).padding(.top, 16)
             } else {
@@ -740,7 +797,7 @@ struct FilesPage: View {
     @ViewBuilder private func keptVideo(_ file: FileText) -> some View {
         if let video = model.library.videos[file.id] {
             if video.copy != nil {
-                if model.player.hasPicture { film }
+                if model.player.hasPicture { film(file) }
                 HStack(spacing: 8) {
                     Text(
                         video.state == .notRemoved
@@ -770,21 +827,19 @@ struct FilesPage: View {
     }
 
     /// The kept video, which stays while the text scrolls under it. Smaller in a small window.
-    private var film: some View {
-        Picture(player: model.player.player)
+    private func film(_ file: FileText) -> some View {
+        FilmView(watching: model.watching(file))
             // A new one for another file, so it never shows the one before.
             .id(model.loadKey)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 150, maxHeight: Self.filmHeight)
-            .overlay { FilmButton(isPlaying: model.player.isPlaying) { model.play() } }
+            // Under the film stands "Kept in the app".
+            .frame(minHeight: FilmHeight.lowest(room: filmRoom.height, besides: 60), maxHeight: FilmHeight.drawn)
             .clipShape(.rect(cornerRadius: 16))
             .contextMenu {
                 if let file = model.shown { Button("Remove the video") { model.askToRemove(file.id) } }
             }
             .padding(EdgeInsets(top: 16, leading: 30, bottom: 0, trailing: 30))
     }
-
-    private static let filmHeight: CGFloat = 262
 
     @ViewBuilder private func playerBar(_ file: FileText) -> some View {
         if model.library.videos[file.id]?.copy != nil {
@@ -941,7 +996,9 @@ struct PlayableLine: ViewModifier {
         if isPlayable {
             content
                 .hoverFill(
-                    .softFill, resting: isPlaying ? .voiceFill : .clear, in: RoundedRectangle(cornerRadius: 10),
+                    // The usual soft fill hardly shows on the tint of the line being played.
+                    .softFill(onMarked: isPlaying), resting: isPlaying ? .voiceFill : .clear,
+                    in: RoundedRectangle(cornerRadius: 10),
                     spill: CGSize(width: 12, height: 7))
         } else {
             content

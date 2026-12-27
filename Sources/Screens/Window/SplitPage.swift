@@ -6,10 +6,10 @@ struct SplitPage<Items: View, Reader: View>: View {
     static func listWidth(in width: CGFloat) -> CGFloat { min(244, max(196, width * 0.226)) }
     /// Between the list and the card, under the card and after it.
     static var margin: CGFloat { 12 }
-    /// Before the list's column, and inside it on both sides: the mockup's `.sb`.
+    /// Before the list's column, and inside it on both sides.
     static var leading: CGFloat { 8 }
     static var inset: CGFloat { 10 }
-    /// The list's top stands this much above the card's: the mockup's `.sb` starts higher than `.rd`.
+    /// The list's top stands this much above the card's: the list starts higher than the card.
     static var rise: CGFloat { 4 }
 
     @ViewBuilder let list: () -> Items

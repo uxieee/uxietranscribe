@@ -184,7 +184,40 @@ import Testing
         var saved = kept
         saved.model = .phonon2
         saved.recordScreen = true
+        saved.filmApp = FilmedApp(id: "made.up.notes", name: "Notes")
+        saved.subtitles = false
         saved.microphoneName = "Desk Microphone"
         #expect(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(saved)) == saved)
+    }
+
+    @Test func aWindowsTitleDoesNotComeOutWhenItIsPrinted() {
+        let window = FilmWindow(id: 7, title: "Made-up salary sheet")
+        let list = Filmable(apps: [FilmApp(id: 1, name: "Notes", windows: [window])], chosen: .window(7))
+        for printed in ["\(window)", String(reflecting: window), "\(list)", String(reflecting: list)] {
+            #expect(!printed.contains("salary"))
+        }
+    }
+
+    @Test func subtitlesAreOnUntilSwitchedOff() throws {
+        #expect(AppSettings().subtitles)
+        #expect(try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).subtitles)
+    }
+
+    @Test func finerTimesAreSavedInsideTurnsAndParagraphs() throws {
+        let phrases = [Phrase(word: 0, start: 1.5, end: 2.75), Phrase(word: 2, start: 3, end: 4.25)]
+        let turn = Turn(side: .me, start: 1.5, text: "one two three four", phrases: phrases)
+        let paragraph = Paragraph(start: 1.5, speaker: nil, text: "one two three four", phrases: phrases)
+        #expect(try JSONDecoder().decode(Turn.self, from: JSONEncoder().encode(turn)).phrases == phrases)
+        #expect(try JSONDecoder().decode(Paragraph.self, from: JSONEncoder().encode(paragraph)).phrases == phrases)
+    }
+
+    @Test func textWithoutFinerTimesIsSavedAndOpenedAsBefore() throws {
+        let turn = try JSONDecoder().decode(Turn.self, from: Data(#"{"side":"me","start":1,"text":"hi"}"#.utf8))
+        let paragraph = try JSONDecoder().decode(Paragraph.self, from: Data(#"{"start":1,"text":"hi"}"#.utf8))
+        #expect(turn.phrases == nil)
+        #expect(paragraph.phrases == nil)
+        for saved in [try JSONEncoder().encode(turn), try JSONEncoder().encode(paragraph)] {
+            #expect(!String(decoding: saved, as: UTF8.self).contains("phrases"))
+        }
     }
 }

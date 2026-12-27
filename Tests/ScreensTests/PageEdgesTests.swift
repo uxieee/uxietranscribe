@@ -7,7 +7,7 @@ import Testing
 
 @testable import Screens
 
-/// The mockup's edges, the same on every page with a list: the list's top and left, and the card beside it.
+/// The design's edges, the same on every page with a list: the list's top and left, and the card beside it.
 @MainActor struct PageEdgesTests {
     @Test(arguments: [Page.meetings, .files, .settings])
     func theCardStartsAt264(page: Page) async throws {

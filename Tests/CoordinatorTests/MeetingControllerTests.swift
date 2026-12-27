@@ -1,5 +1,6 @@
 import Contracts
 import Foundation
+import OSLog
 import Platform
 import Testing
 import os
@@ -127,6 +128,10 @@ private final class FakeStore: LibraryStore {
 /// Writes a small stand-in for the film.
 @MainActor private final class FakeFilm: ScreenRecording {
     var onFailed: (() -> Void)?
+    var onBlack: ((FilmBlack?) -> Void)?
+    var onPicture: (() -> Void)?
+    /// What it was asked to film: at its start, and every choice after.
+    private(set) var asked: [FilmChoice?] = []
     var startError: (any Error)?
     /// While true, `start` doesn't return: no picture yet.
     var isStarting = false
@@ -137,7 +142,8 @@ private final class FakeStore: LibraryStore {
     private(set) var stops = 0
     private(set) var isRunning = false
 
-    func start(to url: URL) async throws {
+    func start(to url: URL, filming choice: FilmChoice?) async throws {
+        asked.append(choice)
         self.url = url
         while isStarting && stops == 0 { try? await Task.sleep(for: .milliseconds(2)) }
         if let startError { throw startError }
@@ -145,6 +151,7 @@ private final class FakeStore: LibraryStore {
         try Data("film".utf8).write(to: url)
         isRunning = true
     }
+    func choose(_ choice: FilmChoice) { asked.append(choice) }
     func hold(_ on: Bool) { holds.append(on) }
     func grow(to bytes: Int) {
         if let url { try? Data(count: bytes).write(to: url) }
@@ -189,6 +196,15 @@ private final class FakeStore: LibraryStore {
         private(set) lazy var meetings = makeController()
         /// The switch in Settings.
         var screenOn = false
+        /// Whether macOS allows the screen to be seen.
+        var screenAllowed = true
+        /// What can be filmed just now.
+        var sight = FilmSight()
+        /// While true, looking at what can be filmed doesn't end, as macOS takes its time.
+        var isLooking = false
+        var rememberedApp: FilmedApp?
+        /// Every time something was remembered.
+        var remembered: [FilmedApp?] = []
         /// One for every meeting that asked for a film.
         var films: [FakeFilm] = []
         /// Sets up the next one.
@@ -236,6 +252,16 @@ private final class FakeStore: LibraryStore {
                 microphoneUID: { "usb" },
                 screen: MeetingController.Screen(
                     isOn: { [weak self] in self?.screenOn == true },
+                    isAllowed: { [weak self] in self?.screenAllowed == true },
+                    look: { [weak self] in
+                        while self?.isLooking == true { try? await Task.sleep(for: .milliseconds(2)) }
+                        return self?.sight ?? FilmSight()
+                    },
+                    remembered: { [weak self] in self?.rememberedApp },
+                    remember: { [weak self] app in
+                        self?.rememberedApp = app
+                        self?.remembered.append(app)
+                    },
                     make: { [weak self] in
                         let film = FakeFilm()
                         self?.nextFilm(film)
@@ -1312,7 +1338,7 @@ extension MeetingControllerTests {
         #expect((try? FileManager.default.contentsOfDirectory(atPath: w.folder.path)) == [])
     }
 
-    /// Check 12: what is dictated is pasted on the screen.
+    /// What is dictated is pasted on the screen.
     @Test func thePictureStandsStillFromADictationToThreeSecondsAfter() async throws {
         let w = World()
         defer { w.cleanUp() }
@@ -1384,7 +1410,7 @@ extension MeetingControllerTests {
         await w.meetings.stop(.user)
     }
 
-    /// Check 19: a meeting whose film was cut off by a crash has it, and one whose film is gone says so.
+    /// A meeting whose film was cut off by a crash has it, and one whose film is gone says so.
     @Test(arguments: [true, false])
     func whetherAMeetingHasAFilmComesFromItsFiles(isThere: Bool) async throws {
         let w = World()
@@ -1478,5 +1504,265 @@ extension MeetingControllerTests {
         w.meetings.delete(id)
         #expect(!FileManager.default.fileExists(atPath: film.path))
         #expect(!FileManager.default.fileExists(atPath: w.folder.appending(path: id.uuidString).path))
+    }
+}
+
+/// Two screens, the pointer on the second, and the windows of Notes (one) and Safari (`safari` of them).
+private func sight(screens: Int = 2, safari: Int = 1) -> FilmSight {
+    let notes = FilmApp(id: 1, name: "Notes", windows: [FilmWindow(id: 11, title: "Made-up salary sheet")])
+    let pages = FilmApp(
+        id: 2, name: "Safari",
+        windows: (0..<safari).map { FilmWindow(id: UInt32(21 + $0), title: "Made-up page \($0)") })
+    let all = [
+        FilmScreen(id: 1, name: "Built-in screen", isBuiltIn: true),
+        FilmScreen(id: 2, name: "Studio Display", isBuiltIn: false),
+    ]
+    return FilmSight(
+        screens: Array(all.prefix(screens)), apps: safari == 0 ? [notes] : [notes, pages],
+        identifiers: [1: "made.up.notes", 2: "made.up.safari"], underPointer: screens == 1 ? 1 : 2)
+}
+
+private let notesApp = FilmedApp(id: "made.up.notes", name: "Notes")
+private let safariApp = FilmedApp(id: "made.up.safari", name: "Safari")
+
+extension MeetingControllerTests {
+    // MARK: Choosing what is filmed
+
+    @Test func thereIsNothingToChooseWhileFilmingIsOffOrNotAllowed() async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.meetings.refreshFilm()
+        #expect(w.library.film == nil)
+        w.screenOn = true
+        w.screenAllowed = false
+        w.meetings.refreshFilm()
+        #expect(w.library.film == nil)
+        w.screenAllowed = true
+        w.meetings.refreshFilm()
+        #expect(w.library.film == FilmState(target: .screen))
+    }
+
+    @Test(arguments: [(2, "Studio Display"), (1, nil)])
+    func theFullScreenIsTheOneUnderThePointerNamedWhenThereAreTwo(screens: Int, name: String?) async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.sight = sight(screens: screens)
+        await w.startFilmed()
+        #expect(w.film.asked == [.screen(screens == 1 ? 1 : 2)])
+        #expect(w.library.film == FilmState(target: .screen, name: name))
+    }
+
+    @Test func aWindowChosenBeforeAMeetingIsFilmedAndItsAppRemembered() async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.screenOn = true
+        w.sight = sight()
+        _ = await w.meetings.filmable()
+        w.meetings.film(.window(11))
+        #expect(w.library.film == FilmState(target: .window, name: "Notes"))
+        #expect(w.remembered == [notesApp])
+        await w.startFilmed()
+        #expect(w.film.asked == [.window(11)])
+    }
+
+    @Test func theRememberedAppIsFilmedWhenItHasOneWindow() async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.sight = sight()
+        w.rememberedApp = safariApp
+        w.screenOn = true
+        w.meetings.refreshFilm()
+        #expect(w.library.film == FilmState(target: .window, name: "Safari"))
+        await w.startFilmed()
+        #expect(w.film.asked == [.window(21)])
+    }
+
+    @Test(arguments: [0, 2])
+    func withNoWindowOrTwoOfTheRememberedAppNothingIsTaken(windows: Int) async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.sight = sight(safari: windows)
+        w.rememberedApp = safariApp
+        w.screenOn = true
+        await w.meetings.start()
+        await w.until("started") { w.films.first?.url != nil }
+        await w.settle()
+        #expect(w.film.asked == [.stop])
+        #expect(w.library.film == FilmState(target: .window, name: "Safari", black: .chooseWindow))
+        #expect(w.library.live?.filming == false)
+        // Still the app's: nothing about it was chosen anew.
+        #expect(w.remembered.isEmpty)
+    }
+
+    @Test func choosingWhileItRecordsSwitchesAndSaysFilmingOnlyWithAPicture() async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.sight = sight()
+        await w.startFilmed()
+        _ = await w.meetings.filmable()
+
+        w.meetings.film(.window(11))
+        #expect(w.film.asked.last == .window(11))
+        #expect(w.library.film == FilmState(target: .window, name: "Notes"))
+        #expect(w.library.live?.filming == false)
+        w.film.onPicture?()
+        #expect(w.library.live?.filming == true)
+
+        w.meetings.film(.stop)
+        #expect(w.film.asked.last == .stop)
+        #expect(w.library.film == FilmState(target: .nothing))
+        #expect(w.library.live?.filming == false)
+        // "Stop filming" is for this meeting; the next one films Notes again.
+        #expect(w.remembered == [notesApp])
+
+        w.meetings.film(.screen(1))
+        #expect(w.library.film == FilmState(target: .screen, name: "Built-in screen"))
+        #expect(w.remembered == [notesApp, nil])
+        #expect(w.film.stops == 0)
+        // No switch reaches the sound.
+        #expect(w.recorder.stops == 0 && w.recorder.isRecording && w.recorder.leftOut.isEmpty)
+    }
+
+    @Test func aBlackFilmIsSaidAndNotShownAsFilming() async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.sight = sight()
+        await w.startFilmed()
+        w.film.onBlack?(.windowClosed)
+        #expect(w.library.film?.black == .windowClosed)
+        #expect(w.library.live?.filming == false)
+        #expect(w.film.stops == 0)
+        w.film.onBlack?(nil)
+        w.film.onPicture?()
+        #expect(w.library.film?.black == nil)
+        #expect(w.library.live?.filming == true)
+    }
+
+    @Test func theListMarksWhatIsChosen() async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.sight = sight()
+        w.screenOn = true
+        var list = await w.meetings.filmable()
+        #expect(list.screens == w.sight.screens && list.apps == w.sight.apps)
+        #expect(list.chosen == .screen(2))
+        w.rememberedApp = safariApp
+        #expect(await w.meetings.filmable().chosen == .window(21))
+        await w.startFilmed()
+        w.meetings.film(.screen(1))
+        #expect(await w.meetings.filmable().chosen == .screen(1))
+        w.meetings.film(.stop)
+        list = await w.meetings.filmable()
+        #expect(list.chosen == .stop)
+    }
+
+    @Test func afterAMeetingWhatTheNextOneFilmsIsShown() async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.sight = sight()
+        await w.startFilmed()
+        _ = await w.meetings.filmable()
+        w.meetings.film(.window(11))
+        await w.meetings.stop(.user)
+        await w.done()
+        #expect(w.library.film == FilmState(target: .window, name: "Notes"))
+    }
+
+    @Test func switchedOffWhileItRecordsThereIsNothingToChoose() async {
+        let w = World()
+        defer { w.cleanUp() }
+        await w.startFilmed()
+        #expect(w.library.film != nil)
+        w.screenOn = false
+        w.meetings.screenSwitched(false)
+        #expect(w.library.film == nil)
+    }
+
+    /// A window's title stands on the screen only.
+    @Test func noWindowsTitleIsKeptOrLogged() async throws {
+        let w = World()
+        defer { w.cleanUp() }
+        let began = Date()
+        w.sight = sight()
+        await w.startFilmed()
+        _ = await w.meetings.filmable()
+        w.meetings.film(.window(11))
+        w.film.onBlack?(.windowClosed)
+        await w.meetings.stop(.user)
+        await w.done()
+        // A line that must be found, so that a log that can't be read doesn't pass for a clean one.
+        let canary = "canary \(UUID().uuidString)"
+        Logger(subsystem: "com.xanderroque.uxietranscribe", category: "test").notice("\(canary, privacy: .public)")
+
+        var kept = String(decoding: try JSONEncoder().encode(w.library.meetings), as: UTF8.self)
+        kept += String(decoding: try JSONEncoder().encode(w.remembered), as: UTF8.self)
+        let beside = FileManager.default.enumerator(at: w.folder, includingPropertiesForKeys: nil)
+        while let file = beside?.nextObject() as? URL {
+            kept += file.lastPathComponent + ((try? String(contentsOf: file, encoding: .utf8)) ?? "")
+        }
+        let log = try OSLogStore(scope: .currentProcessIdentifier)
+        for entry in try log.getEntries(at: log.position(date: began)) { kept += entry.composedMessage }
+        #expect(kept.contains(canary))
+        #expect(!kept.contains("salary"))
+        #expect(kept.contains("made.up.notes"))
+    }
+
+    @Test func whatWasChosenBeforeOneMeetingDoesNotHoldForTheNext() async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.screenOn = true
+        w.sight = sight()
+        _ = await w.meetings.filmable()
+        w.meetings.film(.window(11))
+        await w.startFilmed()
+        #expect(w.film.asked == [.window(11)])
+        await w.meetings.stop(.user)
+        await w.done()
+
+        // The remembered app has two windows by now: neither is taken, and not the one chosen back then.
+        w.sight.apps[0] = FilmApp(
+            id: 1, name: "Notes", windows: [FilmWindow(id: 11, title: "Made up"), FilmWindow(id: 12, title: "Made up too")])
+        await w.meetings.start()
+        await w.until("asked") { w.films.count == 2 && w.film.url != nil }
+        await w.settle()
+        #expect(w.film.asked == [.stop])
+        #expect(w.library.film == FilmState(target: .window, name: "Notes", black: .chooseWindow))
+    }
+
+    /// One of two windows, so that the app remembered with the choice wouldn't lead to the same window by itself.
+    @Test(arguments: [FilmChoice.window(22), .stop])
+    func aChoiceMadeWhileTheFilmIsStillStartingCounts(choice: FilmChoice) async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.screenOn = true
+        w.sight = sight(safari: 2)
+        _ = await w.meetings.filmable()
+        w.isLooking = true
+        await w.meetings.start()
+        await w.until("a film") { w.films.count == 1 }
+        #expect(w.film.url == nil)
+        w.meetings.film(choice)
+        w.isLooking = false
+        await w.until("started") { w.film.url != nil }
+        await w.settle()
+        // What it was started with, and nothing else after that.
+        #expect(w.film.asked.last == choice)
+        #expect(w.library.film?.target == (choice == .stop ? .nothing : .window))
+        #expect(w.library.live?.filming == (choice != .stop))
+    }
+
+    /// One of two windows, so that the app remembered with the choice wouldn't lead to it by itself.
+    @Test func whatWasChosenBeforeTheMeetingIsWhatItFilms() async {
+        let w = World()
+        defer { w.cleanUp() }
+        w.screenOn = true
+        w.sight = sight(safari: 2)
+        _ = await w.meetings.filmable()
+        w.meetings.film(.window(22))
+        await w.meetings.start()
+        await w.until("started") { w.films.count == 1 && w.film.url != nil }
+        await w.settle()
+        #expect(w.film.asked == [.window(22)])
+        #expect(w.library.film == FilmState(target: .window, name: "Safari"))
     }
 }

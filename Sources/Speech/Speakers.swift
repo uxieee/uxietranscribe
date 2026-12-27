@@ -28,9 +28,11 @@ public enum Speakers {
             let isLast = i == words.count - 1
             if isLast || speakers[i + 1] != speakers[i] || words[i + 1].start - word.end >= paragraphPause {
                 let first = words[i - text.count + 1]
-                let marks = Transcript.marks(Array(words[(i - text.count + 1)...i]))
+                let these = Array(words[(i - text.count + 1)...i])
                 paragraphs.append(
-                    Paragraph(start: first.start, speaker: speakers[i], text: text.joined(separator: " "), marks: marks))
+                    Paragraph(
+                        start: first.start, speaker: speakers[i], text: text.joined(separator: " "),
+                        marks: Transcript.marks(these), phrases: Transcript.phrases(these)))
                 text = []
             }
         }

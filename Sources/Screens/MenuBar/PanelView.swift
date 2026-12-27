@@ -35,6 +35,15 @@ extension AppModel.Problem {
 /// What the menu bar window is showing. It starts over each time the window closes.
 @MainActor @Observable final class PanelPlace {
     var showsSettings = false
+    /// The list of what can be filmed: the panel shows it while it is open.
+    let film: FilmChooser
+    init(film: FilmActions = FilmActions()) { self.film = FilmChooser(actions: film) }
+
+    /// Back to the main view, for the next time it is opened.
+    func startOver() {
+        showsSettings = false
+        film.close()
+    }
     /// False until it has been shown, so it can drop in.
     var isShown = false
 }
@@ -51,7 +60,7 @@ struct PanelSettingsParts {
 
 /// What opens under the menu bar icon: a problem, two things to start, the last texts, and Settings inside.
 struct PanelView: View {
-    enum Section: Hashable { case problem(AppModel.Problem), actions, texts, empty, update, links }
+    enum Section: Hashable { case problem(AppModel.Problem), actions, film, texts, empty, update, links }
 
     static let width: CGFloat = 348
     static let emptyText = "Press your shortcut and start talking."
@@ -73,6 +82,8 @@ struct PanelView: View {
     /// Top to bottom.
     var sections: [Section] {
         (model.problem.map { [.problem($0)] } ?? []) + (actions.isEmpty ? [] : [.actions])
+            // What a meeting films, under the tile that records one.
+            + (library.film != nil && actions.contains(.meetings) ? [.film] : [])
             + [model.recent.isEmpty ? .empty : .texts] + (model.newVersion == nil ? [] : [.update]) + [.links]
     }
 
@@ -81,7 +92,9 @@ struct PanelView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            if place.showsSettings, let settings {
+            if place.film.isOpen, library.film != nil {
+                filmList.transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 26)))
+            } else if place.showsSettings, let settings {
                 PanelSettings(parts: settings, back: { place.showsSettings = false })
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 26)))
             } else {
@@ -98,6 +111,46 @@ struct PanelView: View {
         .environment(\.colorScheme, .light)
         // Nothing slides while the window is away: it starts at the main view the next time.
         .animation(place.isShown ? Motion.when(reduceMotion, Motion.panel) : nil, value: place.showsSettings)
+        .animation(place.isShown ? Motion.when(reduceMotion, Motion.panel) : nil, value: place.film.isOpen)
+        // Switched off, or no longer allowed: the list has nothing to choose.
+        .onChange(of: library.film == nil) { _, isGone in if isGone { place.film.close() } }
+    }
+
+    private var filmList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            PanelHeader(title: "What to film") { place.film.close() }
+                .padding(.bottom, 2)
+            if let filmable = place.film.filmable {
+                FilmList(
+                    filmable: filmable, canStop: library.live?.isRecording == true,
+                    choose: { place.film.choose($0) })
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var filmRow: some View {
+        if let film = library.film {
+            let words = FilmWords.row(film, keeping: library.live?.filming == true)
+            Button { place.film.open() } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: FilmWords.icon(film)).foregroundStyle(Color.sub).frame(width: 20)
+                        .accessibilityHidden(true)
+                    Text(words.label).fontWeight(.medium)
+                    Spacer(minLength: 8)
+                    Text(words.value).foregroundStyle(Color.sub).lineLimit(1)
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.sub).accessibilityHidden(true)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .contentShape(.rect)
+                .contentShape(.focusEffect, .rect(cornerRadius: 13))
+                .hoverFill(.softActive, resting: .softFill, in: RoundedRectangle(cornerRadius: 13))
+            }
+            .buttonStyle(.bare)
+            .padding(.top, 10)
+        }
     }
 
     private var main: some View {
@@ -106,6 +159,7 @@ struct PanelView: View {
                 switch section {
                 case .problem(let problem): problemRow(problem)
                 case .actions: actionRow
+                case .film: filmRow
                 case .texts:
                     heading
                     ForEach(texts, id: \.id) { row($0, first: $0.id == texts.first?.id) }

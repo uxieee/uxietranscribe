@@ -53,7 +53,7 @@ private func meeting(_ turns: [Turn], _ speakers: [Int: SpeakerName]) -> Meeting
     @Test func aNewSpeakerOrAPauseStartsAParagraph() {
         let talk = words("one two", from: 0) + words("three", from: 1.1) + words("four", from: 5)
         let paragraphs = Speakers.assign(talk, to: [span(1, 0, 1), span(2, 1, 6)])
-        #expect(paragraphs == [
+        #expect(paragraphs.withoutPhrases == [
             Paragraph(start: 0, speaker: 1, text: "one two"), Paragraph(start: 1.1, speaker: 2, text: "three"),
             Paragraph(start: 5, speaker: 2, text: "four"),
         ])
@@ -61,7 +61,7 @@ private func meeting(_ turns: [Turn], _ speakers: [Int: SpeakerName]) -> Meeting
 
     @Test func oneSpeakerLooksAsNoSpeakers() {
         let talk = words("just me talking here", from: 0)
-        #expect(Speakers.assign(talk, to: [span(1, 0, 5)]) == [
+        #expect(Speakers.assign(talk, to: [span(1, 0, 5)]).withoutPhrases == [
             Paragraph(start: 0, speaker: nil, text: "just me talking here")
         ])
     }
@@ -82,7 +82,7 @@ private func meeting(_ turns: [Turn], _ speakers: [Int: SpeakerName]) -> Meeting
     @Test func aStrayWordDoesntSplitAParagraph() {
         let talk = words("so we", from: 0) + words("um well", from: 1) + words("meet on Monday", from: 2)
         let spans = [span(1, 0, 0.95), span(1, 2, 4), span(2, 20, 30)]
-        #expect(Speakers.assign(talk, to: spans) == [
+        #expect(Speakers.assign(talk, to: spans).withoutPhrases == [
             Paragraph(start: 0, speaker: 1, text: "so we um well meet on Monday")
         ])
         // Three uncovered words are more than a stray one or two.
@@ -375,7 +375,7 @@ private func meeting(_ turns: [Turn], _ speakers: [Int: SpeakerName]) -> Meeting
     @Test func oneOtherVoiceStaysThem() {
         let turns = Transcript.turns(
             me: [], them: words("hello", from: 0), speakers: [span(1, 0, 2)], leftOut: [])
-        #expect(turns == [Turn(side: .them, start: 0, text: "hello")])
+        #expect(turns.withoutPhrases == [Turn(side: .them, start: 0, text: "hello")])
     }
 
     @Test func theFileUsesTheNames() {

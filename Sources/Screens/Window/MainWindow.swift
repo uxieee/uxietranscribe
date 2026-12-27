@@ -15,6 +15,8 @@ import SwiftUI
     let files: FilesModel
     let meetings: MeetingsModel
     let speakers: SpeakersModel
+    /// Tests put one here that asks nothing of macOS.
+    var fullScreen = FullScreen()
 
     var page: Page { place.page }
 
@@ -61,7 +63,10 @@ import SwiftUI
         window.appearance = NSAppearance(named: .aqua)
         window.setContentSize(PageWindow.size)
         window.title = place.page.title
-        place.onPage = { [weak window] in window?.title = $0.title }
+        place.onPage = { [weak window, weak self] in
+            window?.title = $0.title
+            self?.fullScreen.close()
+        }
         pageWindow.open = { [place] in if pages.contains($0) { place.page = $0 } }
         // A new press means no drag is under way, whatever an earlier one left.
         pageWindow.pressed = { [weak folders] in folders?.dragging = nil }
@@ -80,10 +85,38 @@ import SwiftUI
         }
         window.center()
         pageWindow.placeButtons()
+        self.meetings.enterFullScreen = { [weak self] in
+            guard let meetings = self?.meetings, let id = meetings.shown?.id else { return }
+            self?.watchFull { [weak meetings] in meetings?.film(of: id) }
+        }
+        self.files.enterFullScreen = { [weak self] in
+            guard let files = self?.files, let id = files.shown?.id else { return }
+            self?.watchFull { [weak files] in files?.film(of: id) }
+        }
+    }
+
+    /// That film over the whole screen, until a way out is taken or the film is gone.
+    private func watchFull(_ film: @escaping () -> Watching?) {
+        guard !fullScreen.isUp, let player = film()?.player else { return }
+        let stillness = FilmStillness()
+        player.isInFullScreen = true
+        fullScreen.closed = { player.isInFullScreen = false }
+        let view = FullScreenFilm(film: film, exit: { [weak self] in self?.fullScreen.close() }, stillness: stillness)
+        fullScreen.open(view, over: window) { code in
+            guard let watching = film(), FullScreenFilm.press(code, watching, keyboard: stillness.keyboard) else {
+                return false
+            }
+            stillness.stir()
+            return true
+        }
+        // Without a screen nothing opened.
+        if !fullScreen.isUp { player.isInFullScreen = false }
     }
 
     /// Without a page, the one that was last shown.
     public func show(_ page: Page? = nil) {
+        // Asked for, the app's window isn't left under the film.
+        fullScreen.close()
         if let page, pages.contains(page) { place.page = page }
         place.visit += 1
         NSApp?.activate()

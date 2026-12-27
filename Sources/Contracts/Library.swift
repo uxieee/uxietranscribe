@@ -45,6 +45,19 @@ public struct TimeMark: Codable, Equatable, Sendable {
     }
 }
 
+/// A few words of a turn's or a paragraph's text, and when they are heard: what subtitles are made of.
+public struct Phrase: Codable, Equatable, Sendable {
+    /// Its first word, counted as in `TimeMark`.
+    public let word: Int
+    public let start, end: Double
+
+    public init(word: Int, start: Double, end: Double) {
+        self.word = word
+        self.start = start
+        self.end = end
+    }
+}
+
 public struct Turn: Codable, Equatable, Sendable {
     public let side: Side
     public let start: Double
@@ -53,8 +66,14 @@ public struct Turn: Codable, Equatable, Sendable {
     public var speaker: Int?
     /// The times after the first, when there are any.
     public var marks: [TimeMark]?
+    /// Nil in text written before these were kept.
+    public var phrases: [Phrase]?
 
-    public init(side: Side, start: Double, text: String, speaker: Int? = nil, marks: [TimeMark]? = nil) {
+    public init(
+        side: Side, start: Double, text: String, speaker: Int? = nil, marks: [TimeMark]? = nil,
+        phrases: [Phrase]? = nil
+    ) {
+        self.phrases = phrases
         self.marks = marks
         self.speaker = speaker
         self.side = side
@@ -325,10 +344,16 @@ public protocol LibraryStore: Sendable {
     public var files: [FileText] = []
     public var meetings: [Meeting] = []
     public var live: LiveMeeting?
+    /// Nil: filming is switched off or macOS doesn't allow it, so there is nothing to choose.
+    public var film: FilmState?
     public var waitsForModel = false
     /// By a file's id. No entry: nothing is kept of it and nothing can be.
     public var videos: [UUID: KeptVideo] = [:]
     public var leftOverVideos: [LeftOverVideo] = []
+    /// Files being transcribed again from their kept copy, waiting or running. Their old text stays meanwhile.
+    public var transcribingAgain: Set<UUID> = []
+    /// Why the last such run of a file didn't work.
+    public var againProblems: [UUID: String] = [:]
 
     public init() {}
 

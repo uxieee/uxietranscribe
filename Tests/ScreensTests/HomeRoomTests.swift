@@ -8,7 +8,7 @@ import Testing
 
 /// Home's page fits its window: the logo goes when there is no room for it, and nothing scrolls for its sake.
 @MainActor struct HomeRoomTests {
-    /// The window less its bar: the size the mockup is drawn at, and the narrowest.
+    /// The window less its bar: the size the design is drawn at, and the narrowest.
     @Test(arguments: [(1_080.0, 636.0, 5), (820.0, 496.0, 0), (820.0, 496.0, 5), (1_080.0, 636.0, 0)])
     func homeNeedNotScroll(width: Double, height: Double, texts: Int) async throws {
         let (settings, clean) = try PagesTests.settings()

@@ -383,11 +383,11 @@ private struct Icon: View {
     private var symbol: String? { SetupView.symbol(step) }
 }
 
-/// The mockup's key: a box with three keys and the long one.
+/// A key of our own: a box with three keys and the long one.
 private struct SimpleKey: View {
     var body: some View {
         Canvas { context, size in
-            // The mockup draws on 24 by 24.
+            // Drawn on 24 by 24.
             context.scaleBy(x: size.width / 24, y: size.height / 24)
             var path = Path(roundedRect: CGRect(x: 3, y: 6, width: 18, height: 12), cornerRadius: 3)
             for x in [7.0, 11, 15] {
@@ -407,7 +407,7 @@ private struct SimpleKey: View {
 struct KeyAccessPicture: View {
     let action: () -> Void
 
-    /// White, and the soft tint under the pointer, as the mockup's white buttons.
+    /// White, and the soft tint under the pointer, as the other white buttons.
     private struct Card: ViewModifier {
         func body(content: Content) -> some View {
             Pointed { isPointed in

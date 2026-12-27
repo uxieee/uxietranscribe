@@ -65,7 +65,7 @@ private struct TitleField: View {
                 .padding(.vertical, 3)
                 .background(Color.page, in: .rect(cornerRadius: 11))
                 .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.ring, lineWidth: 2) }
-                // As in the mockup, with its words where the title's were.
+                // With its words where the title's were.
                 .frame(maxWidth: 330)
                 .padding(.leading, -12)
                 .takesKeyboard()

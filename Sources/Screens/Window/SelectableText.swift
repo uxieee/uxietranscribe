@@ -94,7 +94,7 @@ struct SelectableText: NSViewRepresentable {
     static let firstBaseline: CGFloat = 22 + NSFont.systemFont(ofSize: 14).descender - 2.5
 
     private static func styled(_ text: String) -> NSAttributedString {
-        // As large as the row it came from, in lines of 22: the mockup's 14 points at 1.55.
+        // As large as the row it came from, in lines of 22: 14 points at 1.55.
         let lines = NSMutableParagraphStyle()
         (lines.minimumLineHeight, lines.maximumLineHeight) = (22, 22)
         return NSAttributedString(

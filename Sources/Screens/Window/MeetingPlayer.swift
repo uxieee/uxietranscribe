@@ -11,10 +11,15 @@ import Observation
     private(set) var hasSound = false
     /// True once a picture from the film is open.
     private(set) var hasPicture = false
+    /// While the film is over the whole screen.
+    var isInFullScreen = false
     @ObservationIgnored let player = AVPlayer()
     @ObservationIgnored private var observer: Any?
     @ObservationIgnored private var ending: (any NSObjectProtocol)?
     @ObservationIgnored private var loading = UUID()
+
+    /// A film that plays keeps the display awake; macOS leaves that off unless it is asked for.
+    init() { player.preventsDisplaySleepDuringVideoPlayback = true }
 
     /// Opens `me.mov` and `them.mov` from the meeting's folder, and with `video` the picture in `screen.mov`;
     /// a missing one is left out.

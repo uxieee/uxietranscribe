@@ -315,7 +315,7 @@ import Testing
     }
 }
 
-/// Check 2 and 15 of the screen: only the switch ever asks macOS.
+/// Only the switch ever asks macOS.
 @MainActor @Suite struct ScreenAccessTests {
     private final class Mac {
         var allowed = false

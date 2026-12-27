@@ -24,6 +24,9 @@ extension Color {
     static let rowHover = hex(0xD5E5FC)
     /// A row on the sky, which passes through `rowHover`'s own colour: white, weaker than the chosen row's.
     static let skyRowHover = page.opacity(0.68)
+    /// A second button on the sky, at rest and under the pointer.
+    static let skyButton = page.opacity(0.55)
+    static let skyButtonHover = page.opacity(0.95)
     /// What isn't open in the top bar, under the pointer.
     static let tabHover = hex(0xCBDDFA)
     /// A choice not chosen, under the pointer.
@@ -47,12 +50,14 @@ extension Color {
     /// The other people in a meeting, until speakers have their own colours.
     static let them = hex(0x4A6DA3)
     static let recording = hex(0xEC402A)
-    /// Behind a button with white words that stops or deletes. A shade darker than the mockup's, which gives white
+    /// Behind a button with white words that stops or deletes. A shade darker than the design's, which gives white
     /// words 4.47 to 1.
     static let stop = hex(0xD9351F)
     static let stopActive = hex(0xC9301C)
     /// Words that say something failed.
     static let error = hex(0xA32412)
+    /// The same where it lies on the sky: `error` reads 4.2 to 1 on the sky's top, this 4.8.
+    static let errorOnSky = hex(0x941F0D)
 
     private static func hex(_ value: Int) -> Color {
         Color(
@@ -68,7 +73,7 @@ extension Font {
     }
 }
 
-/// The buttons of the mockup, all of them round-ended.
+/// The app's buttons, all of them round-ended.
 struct AppButtonStyle: ButtonStyle {
     /// `outlined` lies on a card, `onSky` on the sky, `quiet` is words only, `main` is ink and `stop` red.
     /// `action` is the one thing a message offers: words only, in ink. `on` is a quiet tool that is switched on.

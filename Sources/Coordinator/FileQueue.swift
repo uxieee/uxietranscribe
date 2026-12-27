@@ -4,14 +4,18 @@ import Foundation
 /// The files waiting for their text, one at a time and in the order they were added. Only reads them.
 @MainActor public final class FileQueue {
     private static let stoppedByAQuit = "Stopped when the app quit."
+    private static let copyGone = "The kept copy is gone or was changed. The text is as it was."
+    private static let notAgain = "Couldn't transcribe it again. The text is as it was."
 
     /// Set once a model is loaded. Nothing runs before that.
     public var hasModel = false {
         didSet { run() }
     }
 
-    /// Told with a file's words, which aren't kept, right after its text is written.
-    public var onTranscribed: ((_ id: UUID, _ words: [TimedWord]) -> Void)?
+    /// Told with a file's words, which aren't kept, right after its text is written, and the lines they replaced.
+    public var onTranscribed: ((_ id: UUID, _ words: [TimedWord], _ before: [Paragraph]) -> Void)?
+    /// Looks at a file's kept copy, never at the added file, right before the copy is read.
+    public var lookAtCopy: ((UUID) -> Void)?
     /// Told of every file that is added, and of every one whose text is deleted.
     public var onAdded: ((FileText) -> Void)?
     public var onDeleted: ((UUID) -> Void)?
@@ -63,14 +67,40 @@ import Foundation
     /// Removes a waiting or running file from the list. A click on Cancel can land just after the file has finished:
     /// then it keeps its text.
     public func cancel(_ id: UUID) {
+        // A file being transcribed again has its text: it gets it back, whole.
+        if library.transcribingAgain.contains(id) {
+            if running?.id == id { running?.work.cancel() }
+            return giveBack(id)
+        }
         guard library.files.first(where: { $0.id == id })?.state != .done else { return }
         delete(id)
+    }
+
+    /// Transcribes a finished file again, from its kept copy only: without one nothing happens. The old text stays until
+    /// the new one is whole, and what is saved meanwhile is the file as it was.
+    public func transcribeAgain(_ id: UUID) {
+        guard library.files.first(where: { $0.id == id })?.state == .done, library.videos[id]?.copy != nil,
+            !library.transcribingAgain.contains(id)
+        else { return }
+        library.transcribingAgain.insert(id)
+        library.againProblems[id] = nil
+        change(id) { $0.state = .waiting }
+        run()
+    }
+
+    private func giveBack(_ id: UUID, saying problem: String? = nil) {
+        library.transcribingAgain.remove(id)
+        library.againProblems[id] = problem
+        change(id) { $0.state = .done }
+        showWhetherItWaits()
     }
 
     /// Removes the text from the app, never the file.
     public func delete(_ id: UUID) {
         library.files.removeAll { $0.id == id }
         try? store.deleteFile(id)
+        library.transcribingAgain.remove(id)
+        library.againProblems[id] = nil
         if running?.id == id { running?.work.cancel() }
         onDeleted?(id)
         showWhetherItWaits()
@@ -123,7 +153,14 @@ import Foundation
     }
 
     private func transcribe(_ file: FileText) async {
-        let id = file.id, url = library.source(of: file)
+        let id = file.id, isAgain = library.transcribingAgain.contains(id)
+        var url = library.source(of: file)
+        if isAgain {
+            lookAtCopy?(id)
+            // Never the added file in its place.
+            guard let copy = library.videos[id]?.copy else { return giveBack(id, saying: Self.copyGone) }
+            url = copy
+        }
         change(id) { $0.state = .working(0) }
         let work = Task { [transcriber, weak self] in
             try await transcriber.transcribe(url) { done in
@@ -133,7 +170,11 @@ import Foundation
         running = (id, work)
         let result = await work.result
         running = nil
-        // A cancelled or deleted file has no row any more, and `change` leaves it that way.
+        // Cancelled or deleted: that has seen to the file.
+        guard !work.isCancelled else { return }
+        if isAgain, case .failure = result { return giveBack(id, saying: Self.notAgain) }
+        let before = library.files.first { $0.id == id }?.paragraphs ?? []
+        library.transcribingAgain.remove(id)
         change(id) { file in
             switch result {
             case .success(let long):
@@ -146,7 +187,7 @@ import Foundation
             }
         }
         if case .success(let long) = result, library.files.contains(where: { $0.id == id }) {
-            onTranscribed?(id, long.words)
+            onTranscribed?(id, long.words, before)
         }
     }
 
@@ -172,7 +213,10 @@ import Foundation
     private func change(_ id: UUID, _ edit: (inout FileText) -> Void) {
         guard let i = library.files.firstIndex(where: { $0.id == id }) else { return }
         edit(&library.files[i])
-        try? store.save(library.files[i])
+        var saved = library.files[i]
+        // A file being transcribed again is saved as it was, so that a quit leaves it so.
+        if library.transcribingAgain.contains(id) { saved.state = .done }
+        try? store.save(saved)
     }
 
     private static func why(_ error: any Error) -> String {

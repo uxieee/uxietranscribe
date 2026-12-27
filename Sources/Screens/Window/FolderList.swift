@@ -15,15 +15,13 @@ struct FolderList<Row: View>: View {
     @ViewBuilder let row: (UUID) -> Row
 
     var body: some View {
-        if folders.isAvailable {
-            NewFolderRow { folders.startNew() }
-            if folders.naming == .new { FolderName(folders: folders) }
-        }
+        if folders.isAvailable { NewFolderPlace(folders: folders) }
         ForEach(folders.entries(items, others: others, word: word), id: \.key) { entry in
             switch entry {
             case .folder(let folder, let count):
                 if folders.naming == .renaming(folder.id) {
-                    FolderName(folders: folders)
+                    // Lower than the row it stands in for, so it is clear of the white row that may lie under it.
+                    FolderName(folders: folders, height: 30).padding(.vertical, 3)
                 } else {
                     FolderRow(folders: folders, folder: folder, count: count)
                 }
@@ -127,23 +125,47 @@ private struct Draggable<Preview: View>: ViewModifier {
     }
 }
 
+/// "New folder", and the field for a new folder's name in its place: the same room, so nothing under them moves.
+/// The button stays where it is while it can't be seen, so it still knows the pointer is on it when it comes back.
+private struct NewFolderPlace: View {
+    let folders: FoldersModel
+
+    var body: some View {
+        let isNaming = folders.naming == .new
+        ZStack(alignment: .top) {
+            NewFolderRow { folders.startNew() }
+                .opacity(isNaming ? 0 : 1)
+                .disabled(isNaming)
+                .accessibilityHidden(isNaming)
+            if isNaming {
+                FolderName(folders: folders).padding(.top, 1).padding(.bottom, 6)
+            }
+        }
+    }
+}
+
+/// A light capsule of its own on the sky, second to "Add files" and "Record meeting" above it.
 private struct NewFolderRow: View {
     let make: () -> Void
 
     var body: some View {
         Button(action: make) {
             HStack(spacing: FolderRoom.gap) {
-                Color.clear.frame(width: FolderRoom.arrow, height: 1)
-                Image(systemName: "folder.badge.plus").frame(width: FolderRoom.icon)
+                Image(systemName: "folder.badge.plus")
                 Text("New folder")
-                Spacer(minLength: 0)
             }
-            .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.onSky)
-            .padding(.horizontal, FolderRoom.edge).frame(height: 30)
-            .hoverFill(.skyRowHover, in: RoundedRectangle(cornerRadius: 11))
-            .contentShape(.rect)
+            .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.ink)
+            .frame(maxWidth: .infinity).frame(height: 30)
+            .hoverFill(.skyButtonHover, resting: .skyButton)
+            .contentShape(.capsule)
+            // The keyboard's ring lies just inside: the list scrolls, and cuts off what reaches out of it.
+            .contentShape(.focusEffect, Capsule().inset(by: 3))
         }
         .buttonStyle(.bare)
+        .padding(.horizontal, 3)
+        .padding(.top, 1)
+        // As far from the list's first row as from the button above.
+        .padding(.bottom, 12)
     }
 }
 
@@ -222,27 +244,36 @@ extension FoldersModel {
     }
 }
 
-/// A name being typed in the list: Return keeps it, Esc or nothing makes none.
+/// A name being typed in the list: Return keeps it, Esc or nothing makes none. It is a folder's row in white, with
+/// the icon and the name where a folder's own stand.
 private struct FolderName: View {
     @Bindable var folders: FoldersModel
+    var height: CGFloat = 36
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            TextField("Folder name", text: $folders.typed)
-                .textFieldStyle(.plain)
-                .fontWeight(.medium)
-                .padding(.horizontal, 10).frame(height: 32)
-                .background(Color.page, in: .rect(cornerRadius: 9))
-                .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Color.ring, lineWidth: 2) }
-                .takesKeyboard()
-                .onSubmit { folders.keepName() }
-                .onExitCommand { folders.cancelName() }
+            HStack(spacing: FolderRoom.gap) {
+                Color.clear.frame(width: FolderRoom.arrow, height: 1)
+                Image(systemName: "folder").frame(width: FolderRoom.icon).accessibilityHidden(true)
+                // VoiceOver is given the hint as the field's name, and no label beside it.
+                TextField("", text: $folders.typed, prompt: Text("Folder name").foregroundStyle(Color.sub))
+                    .textFieldStyle(.plain)
+                    .fontWeight(.medium)
+            }
+            .foregroundStyle(Color.ink)
+            .padding(.horizontal, FolderRoom.edge)
+            .frame(height: height)
+            .background(Color.page, in: .rect(cornerRadius: 11))
+            .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.ring, lineWidth: 2) }
+            .takesKeyboard()
+            .onSubmit { folders.keepName() }
+            .onExitCommand { folders.cancelName() }
             if let problem = folders.problem {
-                Text(problem).font(.system(size: 12.5)).foregroundStyle(Color.error)
+                Text(problem).font(.system(size: 12.5)).foregroundStyle(Color.errorOnSky)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, FolderRoom.edge)
             }
         }
-        .padding(.leading, 24).padding(.vertical, 2)
     }
 }
 

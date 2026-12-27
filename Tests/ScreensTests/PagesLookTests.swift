@@ -91,7 +91,7 @@ import Testing
         #expect(abs(field.frame.width - 306) <= 6, "\(field.frame)")
     }
 
-    /// Our white menu at the three dots, in the mockup's order, with icons, a line and Delete in red.
+    /// Our white menu at the three dots, in the design's order, with icons, a line and Delete in red.
     @Test func theThreeDotsOpenOurMenu() throws {
         let meeting = MeetingsPageTests.meeting()
         let model = MeetingsPageTests().page([meeting])
@@ -187,7 +187,7 @@ import Testing
         #expect(FilesModel.files(on: pasteboard).map(\.lastPathComponent) == ["made-up.mp4"])
     }
 
-    /// The mockup's words for a meeting with only one side.
+    /// The words for a meeting with only one side.
     @Test func onlyOneVoiceIsSaidInFull() async throws {
         let model = MeetingsPageTests().page([MeetingsPageTests.meeting(missing: [.them], stopped: .silence)])
         let drawn = try await MeetingsPageTests().drawn(model)

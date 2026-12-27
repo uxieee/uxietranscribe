@@ -140,7 +140,7 @@ import Testing
         }
     }
 
-    /// The mockup's icons: an arrow into a tray for a download, and a simple key.
+    /// The design's icons: an arrow into a tray for a download, and a simple key.
     @Test func theIconsAreTheMockups() {
         #expect(ModelsPage.downloadSymbol == "square.and.arrow.down")
         #expect(SetupView.symbol(.model) == ModelsPage.downloadSymbol)

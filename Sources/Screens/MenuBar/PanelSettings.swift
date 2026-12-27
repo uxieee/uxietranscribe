@@ -3,6 +3,26 @@ import Contracts
 import Storage
 import SwiftUI
 
+/// The arrow back to the panel's main view, and where one is.
+struct PanelHeader: View {
+    let title: String
+    let back: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: back) {
+                Image(systemName: "chevron.left").font(.system(size: 13, weight: .medium))
+                    .frame(width: 28, height: 28)
+                    .hoverFill(.softActive, resting: .softFill, in: Circle())
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.bare)
+            .accessibilityLabel("Back")
+            Text(title).font(.system(size: 15, weight: .medium)).accessibilityAddTraits(.isHeader)
+        }
+    }
+}
+
 /// Settings inside the menu bar window: the Settings page's own choices, each on one low row.
 struct PanelSettings: View {
     let parts: PanelSettingsParts
@@ -12,19 +32,9 @@ struct PanelSettings: View {
     var body: some View {
         @Bindable var settings = parts.settings
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Button {
-                    parts.recorder.stop()
-                    back()
-                } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .medium))
-                        .frame(width: 28, height: 28)
-                        .hoverFill(.softActive, resting: .softFill, in: Circle())
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.bare)
-                .accessibilityLabel("Back")
-                Text("Settings").font(.system(size: 15, weight: .medium)).accessibilityAddTraits(.isHeader)
+            PanelHeader(title: "Settings") {
+                parts.recorder.stop()
+                back()
             }
             .padding(.bottom, 2)
             group {

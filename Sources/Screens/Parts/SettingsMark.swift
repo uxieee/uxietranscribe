@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The mockup's mark for Settings: two lines, each with a knob. macOS has no symbol with two.
+/// Our mark for Settings: two lines, each with a knob. macOS has no symbol with two.
 struct SettingsMark: View {
     var body: some View {
         Lines().stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))

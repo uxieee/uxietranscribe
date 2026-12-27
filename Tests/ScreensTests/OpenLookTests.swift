@@ -238,7 +238,7 @@ import Testing
         let view = try #require(drawn.find(MenuTextView.self).first)
         #expect((view.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 14)
         let layout = try #require(view.layoutManager)
-        // 14 points at the mockup's 1.55.
+        // 14 points at 1.55.
         let first = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
         #expect(first.height == 22)
     }

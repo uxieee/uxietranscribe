@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The mockup's mark for the statistics: three slim bars. macOS's bars are thick blocks.
+/// Our mark for the statistics: three slim bars. macOS's bars are thick blocks.
 struct BarsMark: View {
     var body: some View {
         Lines().stroke(style: StrokeStyle(lineWidth: 2.1, lineCap: .round))

@@ -359,6 +359,18 @@ enum TextReader {
         try click(at: line.at)
     }
 
+    /// Where a word stands in a part of the view, read from that part alone: at some heights the reader takes words
+    /// that stand side by side for one line. The part is in the window's own measure, from the bottom left.
+    func find(_ word: String, within box: CGRect) async throws -> CGPoint {
+        let height = try #require(window.contentView).bounds.height
+        let part = try #require(
+            try picture().cgImage.cropping(
+                to: CGRect(x: box.minX * 2, y: (height - box.maxY) * 2, width: box.width * 2, height: box.height * 2)))
+        let lines = try await TextReader.read(part)
+        let found = try #require(lines.first { $0.0 == word }, "\(word) is not there: \(lines.map(\.0))").1
+        return CGPoint(x: box.minX + found.midX * box.width, y: box.minY + found.midY * box.height)
+    }
+
     func click(at point: CGPoint, count: Int = 1) throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             window.sendEvent(

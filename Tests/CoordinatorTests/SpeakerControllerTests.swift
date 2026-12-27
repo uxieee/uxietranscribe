@@ -582,4 +582,33 @@ extension SpeakerControllerTests {
         #expect(world.people.prints == ["Ben 1"])
         #expect(world.people.all.first?.prints.first?.seconds == 20)
     }
+
+    /// A file transcribed again from its kept copy keeps who says what, as a meeting does.
+    @Test(arguments: [true, false]) func transcribingAFileAgainKeepsItsNames(findSpeakers: Bool) async throws {
+        let world = World()
+        try await world.addFile()
+        let id = world.file.id
+        world.speakers.name(id, speaker: 1, name: "Ben", person: nil)
+        await world.speakers.settle()
+        world.speakers.nameLine(id, start: 41, name: "Dora", person: nil)
+        await world.speakers.settle()
+        let copy = world.data.appending(path: "copy.wav")
+        try Data("sound".utf8).write(to: copy)
+        world.library.videos[id] = KeptVideo(state: .kept, bytes: 5, copy: copy, originalGone: false)
+        world.transcriber.words.withLock {
+            $0["copy.wav"] = [
+                TimedWord(text: "uno", start: 1, end: 2), TimedWord(text: "dos", start: 21, end: 22),
+                TimedWord(text: "tres", start: 41, end: 42),
+            ]
+        }
+        world.settings.findSpeakers = findSpeakers
+        world.files.transcribeAgain(id)
+        for _ in 0..<2000 where world.file.text != "uno dos tres" { try await Task.sleep(for: .milliseconds(5)) }
+        await world.speakers.settle()
+        #expect(world.file.paragraphs.map(\.text) == ["uno", "dos", "tres"])
+        #expect(world.file.paragraphs.map(\.speaker) == [1, 2, 1])
+        #expect(world.file.speakers[1]?.name == "Ben")
+        // Learned again without the line that had been given to someone else: 20 s, not the whole of speaker 1.
+        if findSpeakers { #expect(world.people.all.first?.prints.first?.seconds == 20) }
+    }
 }

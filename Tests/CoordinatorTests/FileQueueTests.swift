@@ -68,7 +68,8 @@ private final class FakeLibraryStore: LibraryStore {
             library: library, store: store, transcriber: transcriber,
             text: { $0.map(\.text).joined(separator: " ") },
             paragraphs: { words in words.map { Paragraph(start: $0.start, speaker: nil, text: $0.text) } },
-            keepAwake: { [unowned self] in awake.append($0) })
+            // Weakly: the queue's work can end just after its test has.
+            keepAwake: { [weak self] in self?.awake.append($0) })
 
         init(hasModel: Bool = true) { queue.hasModel = hasModel }
 
@@ -398,5 +399,137 @@ private final class FakeLibraryStore: LibraryStore {
         #expect(w.library.waitsForModel)
         w.queue.hasModel = true
         await w.until("ran") { order.ran }
+    }
+
+    // MARK: Transcribe again
+
+    /// A transcribed file with a kept copy.
+    private func transcribedAndKept(_ w: World, _ name: String = "a.mp4") async -> UUID {
+        w.add(name)
+        await w.until("asked") { await w.transcriber.asked.contains(name) }
+        await w.transcriber.answer(name, "old words")
+        await w.until("done") { w.state(name) == .done }
+        let id = w.id(name)
+        w.library.videos[id] = KeptVideo(
+            state: .kept, bytes: 5, copy: URL(filePath: "/made-up/kept/kept-\(name)"), originalGone: false)
+        return id
+    }
+
+    @Test func transcribingAgainReadsTheKeptCopyAndKeepsTheOldTextUntilTheNewIsWhole() async {
+        let w = World()
+        let id = await transcribedAndKept(w)
+        let videos = w.library.videos
+        w.queue.transcribeAgain(id)
+        #expect(w.library.transcribingAgain == [id])
+        await w.asked("a.mp4", "kept-a.mp4")
+        #expect(w.state("a.mp4") == .working(0) && w.row("a.mp4")?.text == "old words")
+        // What is saved meanwhile is the file as it was, also when something else about it is changed.
+        #expect(w.store.all.first?.state == .done)
+        w.queue.rename(id, to: "Call")
+        #expect(w.store.all.first?.state == .done && w.store.all.first?.text == "old words")
+        await w.transcriber.answer("kept-a.mp4", "new words")
+        await w.until("done") { w.state("a.mp4") == .done }
+        #expect(w.row("a.mp4")?.text == "new words" && w.store.all.first?.text == "new words")
+        #expect(w.row("a.mp4")?.paragraphs.map(\.text) == ["new", "words"])
+        #expect(w.library.transcribingAgain.isEmpty && w.library.againProblems.isEmpty)
+        #expect(w.library.videos == videos)
+    }
+
+    @Test func withoutAKeptCopyNothingIsTranscribedAgain() async {
+        let w = World()
+        let id = await transcribedAndKept(w)
+        w.library.videos[id] = nil
+        w.queue.transcribeAgain(id)
+        await w.settle()
+        #expect(w.state("a.mp4") == .done && w.library.transcribingAgain.isEmpty)
+        #expect(await w.transcriber.asked == ["a.mp4"])
+    }
+
+    @Test(arguments: ["waiting", "working"]) func cancelGivesBackTheOldText(when: String) async {
+        let w = World()
+        let id = await transcribedAndKept(w)
+        let videos = w.library.videos
+        if when == "waiting" {
+            w.add("b.mp4")
+            await w.asked("a.mp4", "b.mp4")
+        }
+        w.queue.transcribeAgain(id)
+        if when == "working" { await w.asked("a.mp4", "kept-a.mp4") }
+        w.queue.cancel(id)
+        await w.until("given back") { w.state("a.mp4") == .done && w.library.transcribingAgain.isEmpty }
+        #expect(w.row("a.mp4")?.text == "old words" && w.store.all.first { $0.id == id }?.state == .done)
+        #expect(w.library.videos == videos && w.library.againProblems.isEmpty)
+        if when == "working" {
+            await w.until("stopped") { await w.transcriber.stopped == ["kept-a.mp4"] }
+        } else {
+            await w.transcriber.answer("b.mp4", "b")
+            await w.until("b done") { w.state("b.mp4") == .done }
+            #expect(await w.transcriber.asked == ["a.mp4", "b.mp4"])
+        }
+        await w.until("let go") { w.awake.last == false }
+    }
+
+    @Test func aRunThatFailsKeepsTheOldTextAndSaysWhy() async {
+        let w = World()
+        let id = await transcribedAndKept(w)
+        w.queue.transcribeAgain(id)
+        await w.asked("a.mp4", "kept-a.mp4")
+        await w.transcriber.fail("kept-a.mp4", MediaError.noSound)
+        await w.until("over") { w.library.transcribingAgain.isEmpty }
+        #expect(w.state("a.mp4") == .done && w.row("a.mp4")?.text == "old words")
+        #expect(w.library.againProblems[id] == "Couldn't transcribe it again. The text is as it was.")
+        // Gone as soon as it is tried anew.
+        w.queue.transcribeAgain(id)
+        #expect(w.library.againProblems.isEmpty)
+    }
+
+    @Test func aCopyThatIsGoneBeforeItsTurnEndsTheRunAndTheOriginalIsNotRead() async {
+        let w = World()
+        let id = await transcribedAndKept(w)
+        w.add("b.mp4")
+        await w.asked("a.mp4", "b.mp4")
+        w.queue.transcribeAgain(id)
+        w.library.videos[id] = nil
+        await w.transcriber.answer("b.mp4", "b")
+        await w.until("over") { w.library.transcribingAgain.isEmpty }
+        #expect(w.state("a.mp4") == .done && w.row("a.mp4")?.text == "old words")
+        #expect(w.library.againProblems[id] == "The kept copy is gone or was changed. The text is as it was.")
+        #expect(await w.transcriber.asked == ["a.mp4", "b.mp4"])
+    }
+
+    @Test func aQuitInTheMiddleLeavesTheOldText() async {
+        let w = World()
+        let id = await transcribedAndKept(w)
+        w.queue.transcribeAgain(id)
+        await w.asked("a.mp4", "kept-a.mp4")
+        // The next start: a new queue over what was saved.
+        let after = Library()
+        FileQueue(
+            library: after, store: w.store, transcriber: FakeTranscriber(), text: { _ in "" }
+        ).start()
+        #expect(after.files.first?.state == .done && after.files.first?.text == "old words")
+    }
+
+    @Test func theSpeakersAreToldWhatTheLinesWereBefore() async {
+        let w = World()
+        var told: [[String]] = []
+        w.queue.onTranscribed = { _, _, before in told.append(before.map(\.text)) }
+        let id = await transcribedAndKept(w)
+        w.queue.transcribeAgain(id)
+        await w.asked("a.mp4", "kept-a.mp4")
+        await w.transcriber.answer("kept-a.mp4", "new words")
+        await w.until("told") { told.count == 2 }
+        #expect(told == [[], ["old", "words"]])
+    }
+
+    @Test func aFileDeletedWhileItIsTranscribedAgainIsGone() async {
+        let w = World()
+        let id = await transcribedAndKept(w)
+        w.queue.transcribeAgain(id)
+        await w.asked("a.mp4", "kept-a.mp4")
+        w.queue.delete(id)
+        await w.until("stopped") { await w.transcriber.stopped == ["kept-a.mp4"] }
+        await w.settle()
+        #expect(w.library.files.isEmpty && w.store.all.isEmpty && w.library.transcribingAgain.isEmpty)
     }
 }

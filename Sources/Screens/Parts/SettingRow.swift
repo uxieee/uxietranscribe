@@ -125,7 +125,7 @@ struct ListRow: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).fontWeight(.medium).lineLimit(1)
-                Text(detail).font(.system(size: 12.5)).foregroundStyle(isError ? Self.bad : .onSky).lineLimit(detailLines)
+                Text(detail).font(.system(size: 12.5)).foregroundStyle(isError ? Color.errorOnSky : .onSky).lineLimit(detailLines)
                     .multilineTextAlignment(.leading)
                 if let progress {
                     bar(min(max(progress, 0), 1)).padding(.top, 5)
@@ -134,7 +134,7 @@ struct ListRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 13)
             .padding(.vertical, 9)
-            // The mockup's row, the same in all three lists.
+            // One row, the same in all three lists.
             .frame(minHeight: Self.height)
             .background {
                 Chosen(isOn: isChosen, id: "row", marker: marker, shape: RoundedRectangle(cornerRadius: 11), colour: .page)
@@ -148,7 +148,6 @@ struct ListRow: View {
     }
 
     static let height: CGFloat = 59
-    private static let bad = Color(red: 0x9D / 255, green: 0x24 / 255, blue: 0x10 / 255)
 
     private func bar(_ part: Double) -> some View {
         Capsule().fill(Color.line).frame(height: 5)

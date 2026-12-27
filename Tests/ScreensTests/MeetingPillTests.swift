@@ -24,6 +24,8 @@ import Testing
     @Test func itShowsOnlyWhileThereIsSomethingToSay() async {
         let library = Library()
         let pill = MeetingPillPanel(library: library, actions: MeetingActions())
+        // Far off every screen: it would otherwise show on the one with the pointer.
+        pill.screenArea = { FilmTests.farAway }
         #expect(!pill.window.isVisible)
         library.live = Self.live()
         await eventually { pill.window.isVisible }

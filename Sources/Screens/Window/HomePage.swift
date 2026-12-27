@@ -146,7 +146,7 @@ struct HomePage: View {
                     VStack(spacing: 0) {
                     if !showsStats {
                         hero(compact: compact)
-                            // The card always starts at the same height, as in the mockup.
+                            // The card always starts at the same height, as designed.
                             .frame(height: compact ? nil : 262, alignment: .top)
                             .padding(.bottom, compact ? 14 : 18)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -40)))

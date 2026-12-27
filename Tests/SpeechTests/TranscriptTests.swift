@@ -11,6 +11,27 @@ private func said(_ text: String, at start: Double) -> [TimedWord] {
     }
 }
 
+/// Without the finer times, which have their own tests (SubtitleTests): the rest is as it was before them.
+extension [Turn] {
+    var withoutPhrases: [Turn] {
+        map {
+            var turn = $0
+            turn.phrases = nil
+            return turn
+        }
+    }
+}
+
+extension [Paragraph] {
+    var withoutPhrases: [Paragraph] {
+        map {
+            var paragraph = $0
+            paragraph.phrases = nil
+            return paragraph
+        }
+    }
+}
+
 private func texts(_ words: [TimedWord]) -> String { words.map(\.text).joined(separator: " ") }
 
 /// What is left of "Me" in a meeting on speakers: echoes in three other places, so echoes are looked for at all.
@@ -37,7 +58,7 @@ struct TranscriptTests {
             TimedWord(text: "Three.", start: 5, end: 6),
         ]
         let parts = Transcript.timedParagraphs(words)
-        #expect(parts == [
+        #expect(parts.withoutPhrases == [
             Paragraph(start: 0.4, speaker: nil, text: "One. Two."), Paragraph(start: 5, speaker: nil, text: "Three."),
         ])
         #expect(parts.map(\.text).joined(separator: "\n\n") == Transcript.paragraphs(words))
@@ -163,7 +184,7 @@ struct TranscriptTests {
         let turns = Transcript.turns(
             me: said("yes I can", at: 3) + said("see you then", at: 9),
             them: said("can you come on Monday", at: 0) + said("great", at: 6), leftOut: [])
-        #expect(turns == [
+        #expect(turns.withoutPhrases == [
             Turn(side: .them, start: 0, text: "can you come on Monday"), Turn(side: .me, start: 3, text: "yes I can"),
             Turn(side: .them, start: 6, text: "great"), Turn(side: .me, start: 9, text: "see you then"),
         ])
@@ -172,7 +193,7 @@ struct TranscriptTests {
     /// A pause of 1 s splits a side's words, so the other side can come in between. Alone, they stay one turn.
     @Test func neighboursFromOneSideAreOneTurn() {
         let turns = Transcript.turns(me: said("first", at: 0) + said("second", at: 5), them: [], leftOut: [])
-        #expect(turns == [Turn(side: .me, start: 0, text: "first second")])
+        #expect(turns.withoutPhrases == [Turn(side: .me, start: 0, text: "first second")])
     }
 
     @Test func bothTalkingAtOnceKeepsEveryWord() {
@@ -252,7 +273,7 @@ struct TranscriptTests {
         let me = [TimedWord(text: "[missing]", start: 0, end: 60)]
         let them = [TimedWord(text: "[missing]", start: 0, end: 60)]
         #expect(onSpeakers(me, them) == me)
-        #expect(Transcript.turns(me: me, them: [], leftOut: []) == [Turn(side: .me, start: 0, text: "[missing]")])
+        #expect(Transcript.turns(me: me, them: [], leftOut: []).withoutPhrases == [Turn(side: .me, start: 0, text: "[missing]")])
     }
 
     /// Said back as soon as they finished: mine, not an echo.
@@ -312,7 +333,7 @@ struct TranscriptTests {
             me: said("before", at: 0) + said("after", at: 20), them: said("still talking", at: 6),
             leftOut: [LeftOut(start: 5, end: 9), LeftOut(start: 12, end: 14)])
         let mark = "[left out: you were dictating]"
-        #expect(turns == [
+        #expect(turns.withoutPhrases == [
             Turn(side: .me, start: 0, text: "before"), Turn(side: .me, start: 5, text: mark),
             Turn(side: .them, start: 6, text: "still talking"), Turn(side: .me, start: 12, text: mark),
             Turn(side: .me, start: 20, text: "after"),
@@ -320,9 +341,9 @@ struct TranscriptTests {
     }
 
     @Test func oneSideOnlyWorks() {
-        #expect(Transcript.turns(me: [], them: said("hello there", at: 1), leftOut: [])
+        #expect(Transcript.turns(me: [], them: said("hello there", at: 1), leftOut: []).withoutPhrases
             == [Turn(side: .them, start: 1, text: "hello there")])
-        #expect(Transcript.turns(me: said("hello there", at: 1), them: [], leftOut: [])
+        #expect(Transcript.turns(me: said("hello there", at: 1), them: [], leftOut: []).withoutPhrases
             == [Turn(side: .me, start: 1, text: "hello there")])
         #expect(Transcript.turns(me: [], them: [], leftOut: []) == [])
     }

@@ -29,6 +29,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var openAtLogin = true
     public var model = ModelID.ultra
     public var recordScreen = false
+    /// Show what is said on a film that is watched.
+    public var subtitles = true
+    /// Nil: meetings film the full screen.
+    public var filmApp: FilmedApp?
     /// Say who is speaking in meetings and files.
     public var findSpeakers = false
     /// Recognise voices that were given a name.
@@ -60,6 +64,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         read(.openAtLogin, into: &openAtLogin)
         read(.model, into: &model)
         read(.recordScreen, into: &recordScreen)
+        read(.subtitles, into: &subtitles)
+        read(.filmApp, into: &filmApp)
         read(.findSpeakers, into: &findSpeakers)
         read(.rememberVoices, into: &rememberVoices)
         read(.checkForUpdates, into: &checkForUpdates)

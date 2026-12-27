@@ -325,7 +325,7 @@ import Testing
         try await draw("button", Button("See stats") {}.buttonStyle(.app))
     }
 
-    /// The chosen person has the mockup's grey row, not only a tick.
+    /// The chosen person has the design's grey row, not only a tick.
     @Test func thePersonChosenInTheNameMenuHasTheGreyRow() async throws {
         let speakers = SpeakersModel(SpeakerActions(people: SpeakersSettingsTests.People(["Maya"])))
         speakers.startNaming(SpeakersModel.Naming(recording: UUID(), speaker: 2, start: 30), as: nil)
@@ -425,7 +425,7 @@ import Testing
         try await answers(KeyAccessPicture {}, width: 360, height: 100, at: CGPoint(x: 100, y: 50))
     }
 
-    /// A value on a card goes to the mockup's `.card .b:hover`: the step is plain to see.
+    /// A value on a card takes the stronger fill: the step is plain to see.
     @Test func theMicrophoneOnACardGoesAWholeStepDarker() async throws {
         let shown = try await Pointing(
             MicrophoneChoice(title: "Microphone", value: .constant(nil), choices: [(nil, "System default")]),
@@ -571,7 +571,7 @@ import Testing
         try await staysAsItWas(Tab(isOpen: true), "the open tab")
     }
 
-    /// The lists lie on the sky, which goes from blue to nearly white and passes the mockup's row colour on the way.
+    /// The lists lie on the sky, which goes from blue to nearly white and passes the design's row colour on the way.
     @Test(arguments: [80.0, 350.0, 650.0])
     func aRowShowsThePointerAllDownTheSky(middle: Double) async throws {
         let shown = try await Pointing(
@@ -602,6 +602,20 @@ import Testing
         let place = CGPoint(x: word.minX - 3, y: word.midY)
         let resting = try shown.colour(place.x, place.y)
         try await shown.settle(at: CGPoint(x: word.midX, y: word.midY)) { try shown.colour(place.x, place.y) != resting }
+        let pointed = try shown.colour(place.x, place.y)
+        #expect(Self.contrast(resting, pointed) >= 1.08, "\(String(resting, radix: 16)) to \(String(pointed, radix: 16))")
+    }
+
+    @Test func theLineBeingPlayedStillAnswersClearly() async throws {
+        let shown = try await Pointing(
+            Text("Made up").frame(width: 200, height: 40).modifier(PlayableLine(isPlayable: true, isPlaying: true))
+                .frame(width: 260, height: 80).background(Color.page),
+            width: 260, height: 80)
+        defer { shown.close() }
+        // In the line's fill, clear of its words.
+        let place = CGPoint(x: 45, y: 40)
+        let resting = try shown.colour(place.x, place.y)
+        try await shown.settle(at: place) { try shown.colour(place.x, place.y) != resting }
         let pointed = try shown.colour(place.x, place.y)
         #expect(Self.contrast(resting, pointed) >= 1.08, "\(String(resting, radix: 16)) to \(String(pointed, radix: 16))")
     }

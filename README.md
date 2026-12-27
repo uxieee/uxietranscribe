@@ -28,7 +28,9 @@ Click **Record meeting** and just listen. No bot joins your call, and nobody has
 
 Missed something? Click the line and jump straight to that moment in the recording.
 
-Slides worth keeping? Turn on **Record the screen in meetings** under Settings, Meetings, and what was on your screen plays along with the conversation. Everything on that display is recorded, so ask the others first.
+Slides worth keeping? Turn on **Record the screen in meetings** under Settings, Meetings, and what was on your screen plays along with the conversation. You choose what is filmed, a whole screen or one window, from the recording pill or the menu bar, before or during the meeting. Ask the others first.
+
+Choosing one window narrows the picture, not the sound: everything your Mac plays is still recorded. The window's pop-ups and sheets are filmed with it. Minimise or hide it and the picture is black until it's back. Close it, or choose **Stop filming**, and the picture stays black until you choose something else. Some apps only hide a window you close: that counts as hidden, and it's filmed again if the app shows it again. The app never picks something else by itself.
 
 ![A meeting's text, and clicking a line to jump to that moment](assets/meeting.gif)
 
@@ -49,6 +51,12 @@ A voice note. An interview. That hour-long video you don't want to sit through. 
 Want the video with the words? Turn on **Keep the video with the transcript** while the file is being transcribed, or later on its page. The app keeps its own copy: it plays above the text, and clicking a line jumps to that moment. A sound recording can be kept the same way. The switch tells you the size first, and if there isn't room for it, you still get the text.
 
 ![A file dropped on the page and its text](assets/files.gif)
+
+## Watch it back, with subtitles
+
+A meeting with a video, or a file whose video you kept, shows what is said over the picture as it's said, with the speaker's name where there is one. A button on the picture turns these subtitles off and on. To fill your screen, click the other button or double-click the picture, and press **Esc** to come back. The video file isn't changed.
+
+Texts you made with an older version have no subtitles until you choose **Transcribe again** in their three dots. For a file, that needs a kept copy of the video.
 
 ## Put it in folders
 
@@ -100,7 +108,7 @@ Everything is in your Library folder, under `Application Support/uxietranscribe`
 - **Dictations**: the text of your last 5 only. Older ones are deleted. The sound of a dictation is never saved.
 - **Totals**: how many words and minutes you have dictated, without any text.
 - **Meetings**: the sound and the text, until you delete the meeting. Deleting removes both from your Mac. The sound is in the `Meetings` folder.
-- **Screen recordings**: none unless you turn them on. Then every meeting you record also keeps a video, without sound, of the display your pointer was on when it started. Everything on that display is in it, notifications and other people included, but not this app's own windows. While you dictate, the picture stands still, but what you wrote is in the video if it's still on your screen afterwards. The video lies with the meeting in the `Meetings` folder and stays until you delete the meeting. **Copy** and **Save** give you the text, not the video. An hour takes about half a gigabyte, at most about 1 GB.
+- **Screen recordings**: none unless you turn them on. Then every meeting you record also keeps a video, without sound, of what is chosen. Left alone, that's the display your pointer was on when the meeting started. A whole display takes in everything on it, notifications and other people included, but not this app's own windows. One window takes in that window with its pop-ups and sheets. The app remembers whether you filmed a screen or which app, never a window's title. It films that app again only when it has exactly one window open; otherwise nothing is filmed and the pill says **Choose**. While you dictate, the picture stands still, but what you wrote is in the video if it's still on your screen afterwards. The video lies with the meeting in the `Meetings` folder and stays until you delete the meeting. **Copy** and **Save** give you the text, not the video. An hour takes about half a gigabyte, at most about 1 GB.
 - **Files**: the text, the name, where the file is, and its size and date. The app never changes your file, and copies it only if you ask it to.
 - **Kept videos and recordings**: none unless you keep one. Each is a copy, as large as your file, in the `Videos` folder: a folder of its own for each file, and in it the copy under your file's name. Copying waits while a meeting records. The copy stays until you remove it on the file's page or delete the file's text. A copy that was changed outside the app isn't deleted with the text: it stays in `Videos`. Your own file is never moved, changed or deleted.
 - **Names and voices**: if you name a speaker and leave **Remember voices** on, the app keeps the name and numbers that describe the voice, not the sound, in the `People` folder. You can forget people under Settings, Speakers.

@@ -144,7 +144,7 @@ final class MemoryDefaults: UserDefaults {
     override func removeObject(forKey key: String) { values.withLock { $0[key] = nil } }
 }
 
-/// Made-up numbers and texts, from the mockup.
+/// Made-up numbers and texts.
 @MainActor enum MadeUp {
     static let texts = [
         "Can you move the call to Thursday afternoon? I want to finish the draft first so we have something real to look at.",
@@ -408,7 +408,7 @@ struct FilesGallery: View {
     }
 }
 
-/// Made-up meetings, from the mockup.
+/// Made-up meetings.
 enum MadeUpMeetings {
     static func meeting(
         _ name: String, state: WorkState = .done, seconds: Double = 1_920, missing: Set<Side> = [],
